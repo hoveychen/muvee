@@ -41,7 +41,6 @@ func TestSetUserHeaders_KeepsASCIIValuesVerbatim(t *testing.T) {
 	})
 	for header, want := range map[string]string{
 		"X-Forwarded-User":          "boss@example.com",
-		"X-Forwarded-User-Id":       "u-1",
 		"X-Forwarded-User-Name":     "Hovey Chen",
 		"X-Forwarded-User-Avatar":   "https://example.com/a.png",
 		"X-Forwarded-User-Provider": "feishu",
@@ -49,6 +48,11 @@ func TestSetUserHeaders_KeepsASCIIValuesVerbatim(t *testing.T) {
 		if got := rec.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want the value verbatim (%q)", header, got, want)
 		}
+	}
+	// Only the headers Traefik forwards (projectForwardAuth's
+	// authResponseHeaders) are written; there is no user-id header.
+	if got := rec.Header().Get("X-Forwarded-User-Id"); got != "" {
+		t.Errorf("X-Forwarded-User-Id = %q, want it not written", got)
 	}
 }
 

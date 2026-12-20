@@ -210,6 +210,8 @@ The authenticated user's identity is forwarded to the container via HTTP headers
 | `X-Forwarded-User-Avatar` | Avatar URL (when available from OAuth provider) |
 | `X-Forwarded-User-Provider` | OAuth provider name (e.g. `google`, `feishu`) |
 
+muvee removes any `X-Forwarded-User*` header a client sends before the request reaches the container, so on auth bypass paths and on public projects these headers are absent — treat a request without `X-Forwarded-User` as anonymous.
+
 ```python
 # Python / Flask example
 email  = request.headers.get("X-Forwarded-User")

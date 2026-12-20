@@ -976,8 +976,9 @@ func setUserHeaders(w http.ResponseWriter, claims *authClaims) {
 	// X-Forwarded-User stays the email wherever there is one — downstream apps
 	// have been reading it as an address since long before subject-keyed
 	// identities existed. Only an email-less identity falls back to the user
-	// id, which X-Forwarded-User-Id carries unconditionally for apps that want
-	// the stable key rather than the address.
+	// id. Only headers in projectForwardAuth's authResponseHeaders are written:
+	// Traefik drops anything else, and the strip middleware removes a
+	// client-sent X-Forwarded-User-Id before it can reach a tenant.
 	// Every one of these goes through asciiHeaderValue: the display name is the
 	// one that bit us, but an avatar URL with a non-ASCII path or a localised
 	// provider label would break the upstream in exactly the same way.
@@ -985,9 +986,6 @@ func setUserHeaders(w http.ResponseWriter, claims *authClaims) {
 		w.Header().Set("X-Forwarded-User", auth.ASCIIHeaderValue(claims.Email))
 	} else {
 		w.Header().Set("X-Forwarded-User", auth.ASCIIHeaderValue(claims.UserID))
-	}
-	if claims.UserID != "" {
-		w.Header().Set("X-Forwarded-User-Id", auth.ASCIIHeaderValue(claims.UserID))
 	}
 	if claims.Name != "" {
 		w.Header().Set("X-Forwarded-User-Name", auth.ASCIIHeaderValue(claims.Name))

@@ -113,7 +113,7 @@ muveectl projects update PROJECT_ID --auth-bypass-paths "/health
 | `/health` | Exact path `/health` only |
 | `/api/public/*` | Any path starting with `/api/public/` |
 
-Each bypass path creates a higher-priority Traefik router that routes directly to the service without the ForwardAuth middleware.
+Each bypass path creates a higher-priority Traefik router that routes directly to the service without the ForwardAuth middleware. Requests on a bypass path carry no `X-Forwarded-User*` headers: muvee removes any the client sends, and no user is verified there.
 
 ## Traefik Dashboard
 
@@ -121,7 +121,7 @@ The Traefik dashboard (`traefik.BASE_DOMAIN`) is treated as one more subsite wit
 
 ## Public Projects
 
-If **Require Auth** is disabled on a project, no ForwardAuth middleware is attached — the project is publicly accessible.
+If **Require Auth** is disabled on a project, no ForwardAuth middleware is attached — the project is publicly accessible. Its requests carry no `X-Forwarded-User*` headers: muvee removes any the client sends.
 
 ## Per-Project Access Control (`access_mode`)
 
