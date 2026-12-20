@@ -18,6 +18,7 @@ func TestApplyForwardedUserHeaders_OverwritesSpoofed(t *testing.T) {
 	h.Set("X-Forwarded-User-Name", "Spoofed Admin")
 	h.Set("X-Forwarded-User-Avatar", "http://evil.example/a.png")
 	h.Set("X-Forwarded-User-Provider", "google")
+	h.Set("X-Forwarded-User-Id", "spoofed-uid-123")
 
 	user := &store.User{
 		Email:     "real@example.com",
@@ -37,5 +38,10 @@ func TestApplyForwardedUserHeaders_OverwritesSpoofed(t *testing.T) {
 	}
 	if got := h.Get("X-Forwarded-User-Provider"); got != "" {
 		t.Errorf("X-Forwarded-User-Provider = %q, want empty — CLI proxy identity has no provider, spoofed value must be removed", got)
+	}
+	// muvee does not hand tenants a user-id header at all, so a client-sent
+	// one must not survive either.
+	if got := h.Get("X-Forwarded-User-Id"); got != "" {
+		t.Errorf("X-Forwarded-User-Id = %q, want empty — spoofed value must be removed", got)
 	}
 }

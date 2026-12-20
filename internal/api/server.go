@@ -5383,9 +5383,65 @@ func ensureStripFwdSessionMiddleware(cfg *traefikDynamicConfig) {
 	}
 }
 
+// stripUserHeadersMiddlewareName is a Traefik headers middleware that deletes
+// every X-Forwarded-User* identity header a client sent. It runs first on every
+// router that reaches a tenant (projects, aliases, bypass paths, tunnels,
+// domain-only placeholders):
+//
+//   - routes without ForwardAuth (bypass paths, public projects) would
+//     otherwise forward a client-sent identity verbatim;
+//   - ForwardAuth only replaces the headers in its authResponseHeaders, so any
+//     other X-Forwarded-User-* name would pass through. On those routes
+//     ForwardAuth runs after this middleware and writes the platform values
+//     back, which is also what embed-bridge's accountMarkable relies on.
+//
+// Built-in Traefik middleware declared here in the HTTP provider, not in the
+// embed-bridge plugin (host-mounted on some installs and not refreshed by
+// releases) or traefik/dynamic.yml (host-mounted, control plane only).
+const stripUserHeadersMiddlewareName = "muvee-strip-user-headers"
+
+// forwardedUserHeaders is the identity header set muvee hands a tenant
+// (projectForwardAuth's authResponseHeaders, applyForwardedUserHeaders) plus
+// X-Forwarded-User-Id, which earlier authservice releases emitted.
+var forwardedUserHeaders = []string{
+	"X-Forwarded-User",
+	"X-Forwarded-User-Id",
+	"X-Forwarded-User-Name",
+	"X-Forwarded-User-Avatar",
+	"X-Forwarded-User-Provider",
+}
+
+// ensureStripUserHeadersMiddleware declares stripUserHeadersMiddlewareName in
+// cfg. An empty customRequestHeaders value deletes the header.
+func ensureStripUserHeadersMiddleware(cfg *traefikDynamicConfig) {
+	ensureMiddlewares(cfg)
+	hdrs := make(map[string]string, len(forwardedUserHeaders))
+	for _, h := range forwardedUserHeaders {
+		hdrs[h] = ""
+	}
+	cfg.HTTP.Middlewares[stripUserHeadersMiddlewareName] = traefikMiddleware{
+		Headers: &traefikHeaders{CustomRequestHeaders: hdrs},
+	}
+}
+
+// prependStripUserHeaders puts stripUserHeadersMiddlewareName at the front of
+// the router's chain (ahead of ForwardAuth and embed-bridge), exactly once,
+// declaring the middleware in cfg.
+func prependStripUserHeaders(cfg *traefikDynamicConfig, router *traefikRouter) {
+	ensureStripUserHeadersMiddleware(cfg)
+	chain := []string{stripUserHeadersMiddlewareName}
+	for _, m := range router.Middlewares {
+		if m != stripUserHeadersMiddlewareName {
+			chain = append(chain, m)
+		}
+	}
+	router.Middlewares = chain
+}
+
 // addBypassRouters creates higher-priority Traefik routers that skip ForwardAuth
 // for the given newline-separated bypass paths. They still strip the muvee
-// session cookie so a public path cannot harvest it.
+// session cookie so a public path cannot harvest it, and strip client-sent
+// X-Forwarded-User* headers since no ForwardAuth runs to replace them.
 //
 // routerName only prefixes the generated router names; serviceName is the
 // backend they route to. They differ for custom-domain aliases, whose routers
@@ -5411,12 +5467,13 @@ func addBypassRouters(cfg *traefikDynamicConfig, routerName, serviceName string,
 			pathRule = fmt.Sprintf("Path(`%s`)", p)
 		}
 		bypassName := fmt.Sprintf("%s-bypass-%d", routerName, i)
+		ensureStripUserHeadersMiddleware(cfg)
 		ensureStripFwdSessionMiddleware(cfg)
 		cfg.HTTP.Routers[bypassName] = traefikRouter{
 			Rule:        hostRule + " && " + pathRule,
 			EntryPoints: []string{"websecure"},
 			Service:     serviceName,
-			Middlewares: []string{stripFwdSessionMiddlewareName},
+			Middlewares: []string{stripUserHeadersMiddlewareName, stripFwdSessionMiddlewareName},
 			TLS:         tls,
 			Priority:    100,
 		}
@@ -5640,6 +5697,7 @@ func (s *Server) handleTraefikConfig(w http.ResponseWriter, r *http.Request) {
 		projectAud := "project:" + dep.ProjectID.String()
 		addDeviceFlowRouter(&cfg, name, hosts, httpsRouter.TLS, projectAud)
 
+		prependStripUserHeaders(&cfg, &httpsRouter)
 		attachEmbedBridge(&cfg, &httpsRouter)
 		cfg.HTTP.Routers[name] = httpsRouter
 		cfg.HTTP.Services[name] = traefikService{
@@ -5676,8 +5734,9 @@ func (s *Server) handleTraefikConfig(w http.ResponseWriter, r *http.Request) {
 				addBypassRouters(&cfg, aliasName, name, []string{a.Host}, aliasTLS, dep.AuthBypassPaths)
 			}
 			addDeviceFlowRouter(&cfg, aliasName, []string{a.Host}, aliasTLS, projectAud)
-			// httpsRouter already had embed-bridge attached above; aliasRouter
-			// inherited it via the Middlewares copy, so no need to attach again.
+			// httpsRouter already had the user-header strip and embed-bridge
+			// attached above; aliasRouter inherited both via the Middlewares
+			// copy, so no need to attach again.
 			cfg.HTTP.Routers[aliasName] = aliasRouter
 		}
 	}
@@ -5749,6 +5808,7 @@ func (s *Server) handleTraefikConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			addDeviceFlowRouter(&cfg, name, hosts, router.TLS, tunnelAud)
 
+			prependStripUserHeaders(&cfg, &router)
 			attachEmbedBridge(&cfg, &router)
 			cfg.HTTP.Routers[name] = router
 			cfg.HTTP.Services[name] = traefikService{
@@ -5810,6 +5870,7 @@ func (s *Server) handleTraefikConfig(w http.ResponseWriter, r *http.Request) {
 			// projects with a connected tunnel still need it for SDK calls.
 			addDeviceFlowRouter(&cfg, name, hosts, domainRouter.TLS, "project:"+p.ID.String())
 
+			prependStripUserHeaders(&cfg, &domainRouter)
 			attachEmbedBridge(&cfg, &domainRouter)
 			cfg.HTTP.Routers[name] = domainRouter
 			cfg.HTTP.Services[name] = traefikService{
@@ -5876,6 +5937,9 @@ func applyForwardedUserHeaders(h http.Header, user *store.User) {
 	// The CLI proxy authenticates by API token, not an OAuth provider, so there
 	// is no provider to forward — delete any client-supplied value.
 	h.Del("X-Forwarded-User-Provider")
+	// muvee hands tenants no user-id header (Traefik strips it too); a
+	// client-supplied one must not reach the container.
+	h.Del("X-Forwarded-User-Id")
 }
 
 // handleProjectProxy reverse-proxies requests to the running container of a project.

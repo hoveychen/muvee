@@ -483,10 +483,11 @@ func TestTraefikConfig_AuthBypassRouters(t *testing.T) {
 	if bypass0.Priority <= 0 {
 		t.Errorf("bypass router should have positive priority, got %d", bypass0.Priority)
 	}
-	// Bypass routers skip ForwardAuth but still strip the muvee subsite
-	// session cookie before the upstream sees it (BACKLOG-20261117-003).
-	if len(bypass0.Middlewares) != 1 || bypass0.Middlewares[0] != stripFwdSessionMiddlewareName {
-		t.Errorf("bypass router should only strip the session cookie, got %v", bypass0.Middlewares)
+	// Bypass routers skip ForwardAuth but still strip client-sent
+	// X-Forwarded-User* headers and the muvee subsite session cookie before
+	// the upstream sees them (BACKLOG-20261117-003).
+	if len(bypass0.Middlewares) != 2 || bypass0.Middlewares[0] != stripUserHeadersMiddlewareName || bypass0.Middlewares[1] != stripFwdSessionMiddlewareName {
+		t.Errorf("bypass router should strip identity headers then the session cookie, got %v", bypass0.Middlewares)
 	}
 	mw, ok := cfg.HTTP.Middlewares[stripFwdSessionMiddlewareName]
 	if !ok || mw.ForwardAuth != nil {
@@ -516,8 +517,8 @@ func TestTraefikConfig_AuthBypassRouters(t *testing.T) {
 	if bypass1.Rule != expectedRule1 {
 		t.Errorf("bypass-1 rule = %q, want %q", bypass1.Rule, expectedRule1)
 	}
-	if len(bypass1.Middlewares) != 1 || bypass1.Middlewares[0] != stripFwdSessionMiddlewareName {
-		t.Errorf("bypass-1 should only strip the session cookie, got %v", bypass1.Middlewares)
+	if len(bypass1.Middlewares) != 2 || bypass1.Middlewares[0] != stripUserHeadersMiddlewareName || bypass1.Middlewares[1] != stripFwdSessionMiddlewareName {
+		t.Errorf("bypass-1 should strip identity headers then the session cookie, got %v", bypass1.Middlewares)
 	}
 
 	// Verify JSON serialization includes priority.

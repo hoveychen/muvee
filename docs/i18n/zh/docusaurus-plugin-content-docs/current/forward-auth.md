@@ -99,7 +99,7 @@ Traefik dashboard（`traefik.BASE_DOMAIN`）被视为又一个独立子站，拥
 
 ## 公开项目
 
-若项目未启用身份验证，则不会附加 ForwardAuth 中间件——该项目对所有人公开可访问。
+若项目未启用身份验证，则不会附加 ForwardAuth 中间件——该项目对所有人公开可访问。它收到的请求不带身份 Header（`X-Forwarded-User`、`-Name`、`-Avatar`、`-Provider`）：客户端自带的会被 muvee 删掉。认证绕过路径上同样如此。
 
 ## 面向服务开发者
 

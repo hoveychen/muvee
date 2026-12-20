@@ -91,8 +91,8 @@ func TestHandleVerify_EmailLessSessionChecksAccessByUserID(t *testing.T) {
 	if got := gotQuery.Get("email"); got != "" {
 		t.Errorf("access check email = %q, want it omitted for an email-less identity", got)
 	}
-	if got := w.Header().Get("X-Forwarded-User-Id"); got != testUserID {
-		t.Errorf("X-Forwarded-User-Id = %q, want %q", got, testUserID)
+	if got := w.Header().Get("X-Forwarded-User-Id"); got != "" {
+		t.Errorf("X-Forwarded-User-Id = %q, want it not written (Traefik never forwarded it; a tenant must not see a user-id header)", got)
 	}
 	if got := w.Header().Get("X-Forwarded-User"); got != testUserID {
 		t.Errorf("X-Forwarded-User = %q, want the user id as fallback when there is no email", got)
@@ -156,8 +156,8 @@ func TestHandleVerify_EmailSessionStillKeysOnEmail(t *testing.T) {
 	if got := w.Header().Get("X-Forwarded-User"); got != "alice@corp.example" {
 		t.Errorf("X-Forwarded-User = %q, want the email", got)
 	}
-	if got := w.Header().Get("X-Forwarded-User-Id"); got != testUserID {
-		t.Errorf("X-Forwarded-User-Id = %q, want it populated for email users too", got)
+	if got := w.Header().Get("X-Forwarded-User-Id"); got != "" {
+		t.Errorf("X-Forwarded-User-Id = %q, want it not written", got)
 	}
 }
 

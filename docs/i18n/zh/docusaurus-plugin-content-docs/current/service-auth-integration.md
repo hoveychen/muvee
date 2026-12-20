@@ -33,7 +33,7 @@ muvee 替你完成登录，但没法在你的页面上放登出按钮。开启�
 | `X-Forwarded-User-Avatar` | 头像图片 URL | 取决于 OAuth 提供商是否返回 |
 | `X-Forwarded-User-Provider` | OAuth 提供商名称（如 `google`、`feishu`） | 是 |
 
-这些 Header 由 Traefik 设置，而非终端用户——只要你的服务仅通过 Traefik 可达，它们就**无法被伪造**。你的服务无需解析 cookie、验证 JWT 或与任何 OAuth 提供商通信。
+这些 Header 由平台设置，而非终端用户：只要你的服务仅通过 Traefik 可达，muvee 会在请求到达你的服务之前删掉客户端自带的上述 Header（以及 `X-Forwarded-User-Id`），并在认证路由上验证用户后写入上表的值。认证绕过路径（Auth Bypass Paths）和公开项目（未启用身份验证）上不验证用户，因此**不会有**这组 Header——没有 `X-Forwarded-User` 的请求请按匿名处理。你的服务无需解析 cookie、验证 JWT 或与任何 OAuth 提供商通信。
 
 muvee 自身的认证 Cookie（每个项目自己的会话 `__Host-muvee_fwd`、中心登录会话 `__Host-muvee_sso`、短期的登录辅助 Cookie，以及早期版本的旧名称）会在请求到达你的服务之前被移除，因此你的服务永远拿不到用户的会话。你自己的 Cookie 原样转发。需要用户信息时请在浏览器里调用 `/_oauth/*`（例如 `/_oauth/userinfo`），不要在后端转发会话 Cookie。
 
