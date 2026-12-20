@@ -54,7 +54,7 @@ muvee 使用 Traefik 的 **HTTP provider** 动态配置已部署容器的路由�
 }
 ```
 
-`redirect-to-https` 中间件在 `traefik/dynamic.yml`（file provider）中静态定义。
+`redirect-to-https` 中间件在 `traefik/dynamic.yml`（file provider）中静态定义。该文件打包在 `muvee-traefik` 镜像里（`/etc/traefik/dynamic/00-muvee.yml`），随每次发版更新。本栈额外的规则放在宿主机 `traefik/local/*.yml`（挂载到 `/etc/traefik/dynamic/local`）；Traefik 只在启动和收到 SIGHUP 时读取它们，修改后执行 `docker kill -s HUP <traefik 容器>` 即可生效（无需重启）。
 
 ## 需要认证的项目的 ForwardAuth 配置
 

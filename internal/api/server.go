@@ -5366,8 +5366,10 @@ func attachEmbedBridge(cfg *traefikDynamicConfig, router *traefikRouter) {
 // they reach a project upstream. Project routers get the same stripping from
 // embedBridgeMiddlewareName; bypass routers skip ForwardAuth and the SDK, so
 // they get this instance instead. It is declared here in the HTTP provider
-// rather than in dynamic.yml because dynamic.yml is host-mounted and not
-// refreshed by image upgrades (BACKLOG-20261117-003).
+// rather than in dynamic.yml because dynamic.yml was host-mounted and not
+// refreshed by image upgrades (BACKLOG-20261117-003); it ships in the
+// muvee-traefik image since BACKLOG-20261220-001, but stacks not yet migrated
+// still mount a host copy.
 const stripFwdSessionMiddlewareName = "muvee-strip-fwd-session"
 
 // ensureStripFwdSessionMiddleware declares stripFwdSessionMiddlewareName in cfg.
@@ -5397,7 +5399,8 @@ func ensureStripFwdSessionMiddleware(cfg *traefikDynamicConfig) {
 //
 // Built-in Traefik middleware declared here in the HTTP provider, not in the
 // embed-bridge plugin (host-mounted on some installs and not refreshed by
-// releases) or traefik/dynamic.yml (host-mounted, control plane only).
+// releases) or traefik/dynamic.yml (control plane only; host-mounted on
+// stacks not yet migrated to the image-shipped copy, BACKLOG-20261220-001).
 const stripUserHeadersMiddlewareName = "muvee-strip-user-headers"
 
 // forwardedUserHeaders is the identity header set muvee hands a tenant

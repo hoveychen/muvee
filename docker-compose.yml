@@ -224,7 +224,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      # Edge rules ship inside the muvee-traefik image (/etc/traefik/dynamic/
+      # 00-muvee.yml). Only per-stack additions are mounted (re-read on SIGHUP).
+      - ./traefik/local:/etc/traefik/dynamic/local:ro
       # NOTE: /plugins-local is no longer bind-mounted — the embed-bridge
       # plugin source is baked into the muvee-traefik image at that path.
       - letsencrypt_data:/letsencrypt
