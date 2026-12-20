@@ -57,8 +57,12 @@ providers:
     network: muvee-net
 
   # File provider: static middlewares (redirect-to-https, muvee-forward-auth).
+  # muvee.yml (= traefik/dynamic.yml) is baked into the muvee-traefik image so
+  # it updates with every release; per-stack additions go in the host's
+  # ./traefik/local/*.yml, mounted at /etc/traefik/dynamic/local. Files under
+  # local/ are read at startup only — restart Traefik after changing them.
   file:
-    filename: /etc/traefik/dynamic.yml
+    directory: /etc/traefik/dynamic
     watch: true
 
   # HTTP provider: dynamically discovers deployed project containers across all nodes.

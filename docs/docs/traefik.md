@@ -54,7 +54,7 @@ muvee uses Traefik's **HTTP provider** to dynamically configure routes for deplo
 }
 ```
 
-The `redirect-to-https` middleware is defined statically in `traefik/dynamic.yml` (file provider).
+The `redirect-to-https` middleware is defined statically in `traefik/dynamic.yml` (file provider). That file is baked into the `muvee-traefik` image as `/etc/traefik/dynamic/muvee.yml`, so it updates with every release. Put per-stack additions in `traefik/local/*.yml` on the host (mounted at `/etc/traefik/dynamic/local`); Traefik reads them at startup, so restart Traefik after changing them.
 
 ## ForwardAuth for Auth-Required Projects
 

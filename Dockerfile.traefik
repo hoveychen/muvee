@@ -25,3 +25,17 @@ FROM traefik:v3.6.1
 # destination path must stay /plugins-local to match that config and the old
 # bind-mount target.
 COPY traefik/plugins-local /plugins-local
+
+# Edge rules (traefik/dynamic.yml) ship in the image too. They used to be a
+# host bind-mount, so a release never updated them and hosts silently lagged
+# the repo: momoso.com/yipu.us kept serving /api/traefik/config to the public
+# internet long after the block-internal-api rule was tightened
+# (BACKLOG-20261220-001). traefik/traefik.yml points the file provider at the
+# directory /etc/traefik/dynamic:
+#   /etc/traefik/dynamic/muvee.yml  — this file, versioned with the release
+#   /etc/traefik/dynamic/local/     — per-stack additions, bind-mounted from
+#                                     the host's ./traefik/local (may be empty)
+# Traefik reads subdirectories only at startup (its watcher covers the top
+# directory alone), so a change under local/ needs a Traefik restart.
+COPY traefik/dynamic.yml /etc/traefik/dynamic/muvee.yml
+RUN mkdir -p /etc/traefik/dynamic/local
