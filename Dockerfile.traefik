@@ -32,10 +32,12 @@ COPY traefik/plugins-local /plugins-local
 # internet long after the block-internal-api rule was tightened
 # (BACKLOG-20261220-001). traefik/traefik.yml points the file provider at the
 # directory /etc/traefik/dynamic:
-#   /etc/traefik/dynamic/muvee.yml  — this file, versioned with the release
+#   /etc/traefik/dynamic/00-muvee.yml — this file, versioned with the release
 #   /etc/traefik/dynamic/local/     — per-stack additions, bind-mounted from
 #                                     the host's ./traefik/local (may be empty)
-# Traefik reads subdirectories only at startup (its watcher covers the top
-# directory alone), so a change under local/ needs a Traefik restart.
-COPY traefik/dynamic.yml /etc/traefik/dynamic/muvee.yml
+# The 00- prefix sorts it before local/, so on a name clash the shipped rule
+# wins and a stack cannot shadow it. Traefik reads subdirectories at startup
+# and on SIGHUP only (its watcher covers the top directory alone), so after
+# changing local/ run `docker kill -s HUP <traefik>` — no restart needed.
+COPY traefik/dynamic.yml /etc/traefik/dynamic/00-muvee.yml
 RUN mkdir -p /etc/traefik/dynamic/local

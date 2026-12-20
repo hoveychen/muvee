@@ -22,8 +22,8 @@ func TestTraefikRulesShipInImage(t *testing.T) {
 	}
 
 	df := read("Dockerfile.traefik")
-	if !strings.Contains(df, "COPY traefik/dynamic.yml /etc/traefik/dynamic/muvee.yml") {
-		t.Errorf("Dockerfile.traefik must COPY traefik/dynamic.yml to /etc/traefik/dynamic/muvee.yml")
+	if !strings.Contains(df, "COPY traefik/dynamic.yml /etc/traefik/dynamic/00-muvee.yml") {
+		t.Errorf("Dockerfile.traefik must COPY traefik/dynamic.yml to /etc/traefik/dynamic/00-muvee.yml")
 	}
 
 	ty := read("traefik/traefik.yml")

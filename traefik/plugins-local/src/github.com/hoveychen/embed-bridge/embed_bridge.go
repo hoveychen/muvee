@@ -54,8 +54,9 @@ type Config struct {
 	// text before it (authservice names each sign-in's state cookie
 	// fwd_state_<hash>); a bare "*" is ignored. Older plugin builds read such
 	// an entry as an exact name, which matches nothing — harmless.
-	// The default lives here (not in dynamic.yml) because dynamic.yml is a
-	// host-mounted file that image upgrades do not refresh.
+	// The default lives here (not in dynamic.yml) because dynamic.yml was a
+	// host-mounted file that image upgrades did not refresh (older stacks
+	// still mount it; see BACKLOG-20261220-001).
 	StripCookies []string `json:"stripCookies,omitempty" yaml:"stripCookies,omitempty"`
 
 	// StripOnly turns the instance into a pure cookie stripper: no SDK
