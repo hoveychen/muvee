@@ -194,7 +194,7 @@ func TestTraefikConfig_StripForwardedUserHeaders_PG(t *testing.T) {
 	// control panel reaches a tenant and must strip first, exactly once.
 	tenant := 0
 	for name, r := range cfg.HTTP.Routers {
-		if r.Service == deviceFlowServiceName || strings.HasPrefix(name, "panel") {
+		if r.Service == deviceFlowServiceName || name == "panel"+cfTunnelRouterSuffix {
 			for _, m := range r.Middlewares {
 				if m == strip {
 					t.Errorf("non-tenant router %q unexpectedly carries %s: %v", name, strip, r.Middlewares)
