@@ -334,12 +334,17 @@ func TestStripIdentityHeaders_UnderscoreSpellings(t *testing.T) {
 		"X_Muvee_Caller_Project: spoofed\r\n" +
 		"X-Muvee_Caller-Project-Id: spoofed\r\n" +
 		"X-Forwarded-For: 10.0.0.1\r\n" +
+		"X-Forwarded-Host: target.muvee.internal\r\n" +
+		"X_Forwarded_Proto: http\r\n" +
 		"X_Custom_Thing: keep\r\n\r\n"
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	stripIdentityHeaders(req.Header)
+	if req.Header.Get("X-Forwarded-Host") == "" || req.Header.Get("X_Forwarded_Proto") != "http" {
+		t.Errorf("non-identity X-Forwarded-* headers must pass through: %v", req.Header)
+	}
 	for k := range req.Header {
 		norm := strings.ToLower(strings.ReplaceAll(k, "_", "-"))
 		if strings.HasPrefix(norm, "x-forwarded-user") || strings.HasPrefix(norm, "x-muvee-caller-") {

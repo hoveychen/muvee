@@ -5419,8 +5419,10 @@ var forwardedUserHeaders = []string{
 // X_Forwarded_User as its own key (X_forwarded_user), so deleting the
 // canonical name misses it, but WSGI/CGI and Rack fold '-' and '_' into the
 // same HTTP_X_FORWARDED_USER and hand the tenant the spoofed value (puma,
-// gunicorn < 22, wsgiref, a2wsgi). Letter case needs no expansion: deletion
-// canonicalises the key exactly as the incoming header name was.
+// gunicorn < 22, wsgiref, a2wsgi). Letter case needs no expansion: Traefik's
+// headers middleware deletes an empty-valued key with req.Header.Del, which
+// canonicalises it exactly as the incoming header name was (covered by the
+// real-Traefik regression, not by unit tests).
 func forwardedUserHeaderSpellings() []string {
 	var out []string
 	for _, base := range forwardedUserHeaders {
