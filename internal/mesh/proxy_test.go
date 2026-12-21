@@ -322,3 +322,31 @@ func TestDockerCallersListErrorDropsTable(t *testing.T) {
 		t.Fatalf("must not answer from an unrefreshable table, got %q", got)
 	}
 }
+
+// A caller writing '_' for '-' (X_Forwarded_User, X-Muvee_Caller-Project)
+// gets a non-canonical key that a plain prefix match misses, yet WSGI/Rack
+// targets read it as the same HTTP_X_FORWARDED_USER / HTTP_X_MUVEE_CALLER_*.
+func TestStripIdentityHeaders_UnderscoreSpellings(t *testing.T) {
+	raw := "GET / HTTP/1.1\r\nHost: target.muvee.internal\r\n" +
+		"X_Forwarded_User: admin@evil\r\n" +
+		"X-Forwarded_User-Id: spoofed\r\n" +
+		"x_forwarded_user_email: admin@evil\r\n" +
+		"X_Muvee_Caller_Project: spoofed\r\n" +
+		"X-Muvee_Caller-Project-Id: spoofed\r\n" +
+		"X-Forwarded-For: 10.0.0.1\r\n" +
+		"X_Custom_Thing: keep\r\n\r\n"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripIdentityHeaders(req.Header)
+	for k := range req.Header {
+		norm := strings.ToLower(strings.ReplaceAll(k, "_", "-"))
+		if strings.HasPrefix(norm, "x-forwarded-user") || strings.HasPrefix(norm, "x-muvee-caller-") {
+			t.Errorf("identity header %q survived: %v", k, req.Header[k])
+		}
+	}
+	if req.Header.Get("X-Forwarded-For") != "10.0.0.1" || req.Header.Get("X_Custom_Thing") != "keep" {
+		t.Errorf("unrelated headers must pass through: %v", req.Header)
+	}
+}
