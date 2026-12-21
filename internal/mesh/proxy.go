@@ -47,10 +47,12 @@ func newProxy(callers callerLookup, res resolver) *proxy {
 }
 
 // stripIdentityHeaders drops inbound headers a caller could use to spoof an
-// identity: muvee's caller headers and the forwardAuth user headers.
+// identity: muvee's caller headers and the forwardAuth user headers. '_' is
+// matched as '-' because WSGI/Rack targets read X_Forwarded_User as the same
+// HTTP_X_FORWARDED_USER key.
 func stripIdentityHeaders(h http.Header) {
 	for k := range h {
-		ck := http.CanonicalHeaderKey(k)
+		ck := http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))
 		if strings.HasPrefix(ck, "X-Forwarded-User") || strings.HasPrefix(ck, "X-Muvee-Caller-") {
 			delete(h, k)
 		}
