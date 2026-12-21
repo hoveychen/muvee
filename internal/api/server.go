@@ -5414,12 +5414,40 @@ var forwardedUserHeaders = []string{
 	"X-Forwarded-User-Provider",
 }
 
+// forwardedUserHeaderSpellings expands forwardedUserHeaders into every
+// spelling with each '-' written as '-' or '_' (36 names). Go and Traefik keep
+// X_Forwarded_User as its own key (X_forwarded_user), so deleting the
+// canonical name misses it, but WSGI/CGI and Rack fold '-' and '_' into the
+// same HTTP_X_FORWARDED_USER and hand the tenant the spoofed value (puma,
+// gunicorn < 22, wsgiref, a2wsgi). Letter case needs no expansion: deletion
+// canonicalises the key exactly as the incoming header name was.
+func forwardedUserHeaderSpellings() []string {
+	var out []string
+	for _, base := range forwardedUserHeaders {
+		spellings := []string{""}
+		for i, part := range strings.Split(base, "-") {
+			if i == 0 {
+				spellings[0] = part
+				continue
+			}
+			next := make([]string, 0, 2*len(spellings))
+			for _, s := range spellings {
+				next = append(next, s+"-"+part, s+"_"+part)
+			}
+			spellings = next
+		}
+		out = append(out, spellings...)
+	}
+	return out
+}
+
 // ensureStripUserHeadersMiddleware declares stripUserHeadersMiddlewareName in
 // cfg. An empty customRequestHeaders value deletes the header.
 func ensureStripUserHeadersMiddleware(cfg *traefikDynamicConfig) {
 	ensureMiddlewares(cfg)
-	hdrs := make(map[string]string, len(forwardedUserHeaders))
-	for _, h := range forwardedUserHeaders {
+	spellings := forwardedUserHeaderSpellings()
+	hdrs := make(map[string]string, len(spellings))
+	for _, h := range spellings {
 		hdrs[h] = ""
 	}
 	cfg.HTTP.Middlewares[stripUserHeadersMiddlewareName] = traefikMiddleware{
@@ -5934,6 +5962,13 @@ func applyForwardedUserHeaders(h http.Header, user *store.User) {
 	// auth.ASCIIHeaderValue, not the raw value: a non-ASCII display name is
 	// deprecated obs-text that a strict upstream rejects at the parser, killing
 	// the whole request. Same guard as the forward-auth path.
+	//
+	// Drop every '-'/'_' spelling first: `projects curl -H X_Forwarded_User:…`
+	// lands under a key Set never touches, which WSGI/Rack tenants read as
+	// the identity (see forwardedUserHeaderSpellings).
+	for _, k := range forwardedUserHeaderSpellings() {
+		h.Del(k)
+	}
 	h.Set("X-Forwarded-User", auth.ASCIIHeaderValue(user.Email))
 	h.Set("X-Forwarded-User-Name", auth.ASCIIHeaderValue(user.Name))
 	h.Set("X-Forwarded-User-Avatar", auth.ASCIIHeaderValue(user.AvatarURL))
