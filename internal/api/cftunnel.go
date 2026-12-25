@@ -73,8 +73,10 @@ func ensureStripCFForwardedMiddleware(cfg *traefikDynamicConfig) {
 
 // withCFStrip returns chain with stripCFForwardedMiddlewareName inserted
 // exactly once: right after a leading muvee-strip-user-headers, else first —
-// in every case ahead of ForwardAuth (-auth) and the X-Muvee-Aud injector
-// (-aud), which read X-Forwarded-Host. The input slice is not modified.
+// in every case ahead of ForwardAuth (-auth; authservice builds redirects and
+// CORS from X-Forwarded-Host) and the X-Muvee-Aud injector (-aud) on /_oauth
+// routers, whose authservice reads the inbound host the same way. The input
+// slice is not modified.
 func withCFStrip(chain []string) []string {
 	out := make([]string, 0, len(chain)+1)
 	rest := chain

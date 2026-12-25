@@ -6028,28 +6028,43 @@ func stripPlatformCookies(h http.Header) {
 	}
 }
 
-// cliProxyForgedHeaders (canonical form) are deleted on the CLI proxy in
-// every '-'/'_' spelling. Unlike the Traefik edge, nothing in front of this
-// path writes X-Forwarded-* or X-Real-Ip, so their canonical names are client
-// forgeries here too; the ReverseProxy appends the real X-Forwarded-For after
-// the Director runs.
-var cliProxyForgedHeaders = func() map[string]bool {
+// cliProxyAnySpelling (canonical form) are deleted on the CLI proxy in every
+// '-'/'_' spelling: edgeForgedHeaders, plus the X-Forwarded-* that Traefik
+// never writes for a backend (Prefix, Uri, Method), so any copy is a client's.
+//
+// The rest of traefikWrittenHeaders lose only their '_' spellings: the CLI
+// proxy request itself reaches muvee-server through Traefik's websecure (or
+// panel_cf) router, whose entrypoint drops client copies and writes its own
+// X-Forwarded-Host/Proto/For/Port/Server and X-Real-Ip. Deleting those would
+// lose X-Forwarded-Proto: https (force-SSL tenants then redirect) and the real
+// client address the ReverseProxy appends to X-Forwarded-For.
+var cliProxyAnySpelling = func() map[string]bool {
 	m := map[string]bool{}
-	for _, list := range [][]string{edgeForgedHeaders, traefikWrittenHeaders} {
-		for _, h := range list {
-			m[http.CanonicalHeaderKey(h)] = true
+	for _, h := range append(append([]string(nil), edgeForgedHeaders...), "X-Forwarded-Prefix", "X-Forwarded-Uri", "X-Forwarded-Method") {
+		m[http.CanonicalHeaderKey(h)] = true
+	}
+	return m
+}()
+
+var cliProxyUnderscoreOnly = func() map[string]bool {
+	m := map[string]bool{}
+	for _, h := range traefikWrittenHeaders {
+		if c := http.CanonicalHeaderKey(h); !cliProxyAnySpelling[c] {
+			m[c] = true
 		}
 	}
 	return m
 }()
 
-// stripCLIProxyForgeries deletes, whatever the spelling ('_' is matched as
-// '-', like the mesh gateway's stripIdentityHeaders), every X-Forwarded-User*
-// and X-Muvee-Caller-* header and every cliProxyForgedHeaders entry.
+// stripCLIProxyForgeries deletes, matching '_' as '-' like the mesh gateway's
+// stripIdentityHeaders, every X-Forwarded-User* and X-Muvee-Caller-* header,
+// every cliProxyAnySpelling header, and the '_' spellings of
+// cliProxyUnderscoreOnly.
 func stripCLIProxyForgeries(h http.Header) {
 	for k := range h {
 		ck := http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))
-		if strings.HasPrefix(ck, "X-Forwarded-User") || strings.HasPrefix(ck, "X-Muvee-Caller-") || cliProxyForgedHeaders[ck] {
+		if strings.HasPrefix(ck, "X-Forwarded-User") || strings.HasPrefix(ck, "X-Muvee-Caller-") || cliProxyAnySpelling[ck] ||
+			(cliProxyUnderscoreOnly[ck] && strings.Contains(k, "_")) {
 			delete(h, k)
 		}
 	}

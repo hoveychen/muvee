@@ -230,6 +230,7 @@ func TestStripUserHeadersMiddleware_DeletesWireSpellings(t *testing.T) {
 		"x-rewrite-url: /admin\r\n" +
 		"X-Forwarded-Ssl: on\r\n" +
 		"X_Forwarded_Host: evil.test\r\n" +
+		"X_Forwarded_Proto: http\r\n" +
 		"X_REAL_IP: 6.6.6.6\r\n" +
 		"X-Forwarded-Host: site.test\r\n" +
 		"X-Real-Ip: 198.51.100.1\r\n" +
@@ -252,7 +253,7 @@ func TestStripUserHeadersMiddleware_DeletesWireSpellings(t *testing.T) {
 			norm == "forwarded" || norm == "x-original-url" || norm == "x-rewrite-url" || norm == "x-forwarded-ssl" {
 			t.Errorf("forged header %q = %v survived the strip middleware", k, vs)
 		}
-		if strings.Contains(k, "_") && (norm == "x-forwarded-host" || norm == "x-real-ip") {
+		if strings.Contains(k, "_") && (norm == "x-forwarded-host" || norm == "x-forwarded-proto" || norm == "x-real-ip") {
 			t.Errorf("underscore spelling %q = %v survived the strip middleware", k, vs)
 		}
 	}
