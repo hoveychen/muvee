@@ -30,7 +30,66 @@ const (
 	// cfTunnelPanelService is the control-plane panel service that
 	// docker-compose declares via labels on muvee-server.
 	cfTunnelPanelService = "muvee@docker"
+	// stripCFForwardedMiddlewareName deletes the forwarding headers a client
+	// can forge through the tunnel; see ensureStripCFForwardedMiddleware.
+	stripCFForwardedMiddlewareName = "muvee-strip-cf-forwarded"
 )
+
+// cfForwardedForgeries are the headers muvee-strip-cf-forwarded deletes.
+//
+// The cftunnel entrypoint trusts 127.0.0.1 (cloudflared) for forwarded
+// headers, so Traefik keeps whatever X-Forwarded-Host/... the client sent
+// through Cloudflare's edge instead of rewriting it. ForwardAuth would then
+// hand authservice an attacker's host (login redirect to evil.test,
+// /_oauth/userinfo echoing an evil Origin in ACAO) and the tenant a forged
+// X-Real-Ip. With the header gone, ForwardAuth (trustForwardHeader) rebuilds
+// X-Forwarded-Host/-Uri/-Method from the real request, and authservice and
+// muvee-server fall back to r.Host.
+//
+// X-Forwarded-For and X-Forwarded-Proto are deliberately kept: cloudflared's
+// Proto is the only source of https on this plain-HTTP entrypoint, and a
+// headers middleware that deletes either drops the value for good (Traefik
+// does not re-add it). The canonical names are fine here — unlike websecure,
+// on this entrypoint they are the client's values, not Traefik's.
+var cfForwardedForgeries = []string{
+	"X-Forwarded-Host",
+	"X-Forwarded-Uri",
+	"X-Forwarded-Method",
+	"X-Forwarded-Prefix",
+	"X-Forwarded-Port",
+	"X-Real-Ip",
+}
+
+func ensureStripCFForwardedMiddleware(cfg *traefikDynamicConfig) {
+	ensureMiddlewares(cfg)
+	hdrs := make(map[string]string, len(cfForwardedForgeries))
+	for _, h := range cfForwardedForgeries {
+		hdrs[h] = ""
+	}
+	cfg.HTTP.Middlewares[stripCFForwardedMiddlewareName] = traefikMiddleware{
+		Headers: &traefikHeaders{CustomRequestHeaders: hdrs},
+	}
+}
+
+// withCFStrip returns chain with stripCFForwardedMiddlewareName inserted
+// exactly once: right after a leading muvee-strip-user-headers, else first —
+// in every case ahead of ForwardAuth (-auth) and the X-Muvee-Aud injector
+// (-aud), which read X-Forwarded-Host. The input slice is not modified.
+func withCFStrip(chain []string) []string {
+	out := make([]string, 0, len(chain)+1)
+	rest := chain
+	if len(rest) > 0 && rest[0] == stripUserHeadersMiddlewareName {
+		out = append(out, rest[0])
+		rest = rest[1:]
+	}
+	out = append(out, stripCFForwardedMiddlewareName)
+	for _, m := range rest {
+		if m != stripCFForwardedMiddlewareName {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 var hostTokenRe = regexp.MustCompile("Host(?:SNI)?\\(`([^`]+)`\\)")
 
@@ -93,6 +152,7 @@ func (s *Server) applyCFTunnelDomains(cfg *traefikDynamicConfig) {
 		return
 	}
 	if cfg.HTTP != nil {
+		ensureStripCFForwardedMiddleware(cfg)
 		// Snapshot the names: siblings are inserted while iterating, and a
 		// ranged map may or may not yield them — a visited sibling (all tunnel
 		// hosts) would be split again into `_cf_cf` and itself deleted.
@@ -114,7 +174,7 @@ func (s *Server) applyCFTunnelDomains(cfg *traefikDynamicConfig) {
 			sibling.Rule = hostMatchRule(tunnel) + rest
 			sibling.EntryPoints = []string{cfTunnelEntryPoint}
 			sibling.TLS = nil
-			sibling.Middlewares = append([]string(nil), r.Middlewares...)
+			sibling.Middlewares = withCFStrip(r.Middlewares)
 			cfg.HTTP.Routers[name+cfTunnelRouterSuffix] = sibling
 
 			if len(acme) == 0 {
@@ -178,11 +238,12 @@ func (s *Server) addCFTunnelPanelRouters(cfg *traefikDynamicConfig) {
 		hosts = append(hosts, d, "app."+d)
 	}
 	rule := hostMatchRule(hosts)
+	ensureStripCFForwardedMiddleware(cfg)
 	cfg.HTTP.Routers["panel"+cfTunnelRouterSuffix] = traefikRouter{
 		Rule:        rule,
 		EntryPoints: []string{cfTunnelEntryPoint},
 		Service:     cfTunnelPanelService,
-		Middlewares: []string{"strip-internal-key@file", "block-internal-api@file"},
+		Middlewares: withCFStrip([]string{"strip-internal-key@file", "block-internal-api@file"}),
 	}
 	// The panel hosts include the central sign-in host (the base apex), which
 	// is never a subsite: clear any client-sent X-Muvee-Aud.
@@ -191,7 +252,7 @@ func (s *Server) addCFTunnelPanelRouters(cfg *traefikDynamicConfig) {
 		Rule:        rule + " && PathPrefix(`/_oauth`)",
 		EntryPoints: []string{cfTunnelEntryPoint},
 		Service:     deviceFlowServiceName,
-		Middlewares: []string{clearAudMiddlewareName},
+		Middlewares: withCFStrip([]string{clearAudMiddlewareName}),
 		Priority:    200,
 	}
 	if _, ok := cfg.HTTP.Services[deviceFlowServiceName]; !ok {

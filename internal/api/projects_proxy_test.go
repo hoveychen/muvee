@@ -86,3 +86,52 @@ func TestApplyForwardedUserHeaders_StripsUnderscoreSpellings(t *testing.T) {
 		t.Errorf("unrelated header dropped: %v", h)
 	}
 }
+
+// T-d: on the CLI proxy path no hop writes the mesh caller headers, Forwarded,
+// the URL/scheme overrides or any X-Forwarded-* / X-Real-Ip (Traefik is not in
+// front of it), so every spelling a `projects curl -H` caller sends — canonical
+// ones included — must be gone before the platform identity is written.
+func TestApplyForwardedUserHeaders_StripsEdgeForgeries(t *testing.T) {
+	raw := "GET / HTTP/1.1\r\nHost: x\r\n" +
+		"X-Muvee-Caller-Project: site-admin-tool\r\n" +
+		"X_Muvee_Caller_Project: site-admin-tool\r\n" +
+		"X-Muvee-Caller-Project-Id: 00000000-0000-0000-0000-000000000001\r\n" +
+		"x_muvee-caller_project_id: 00000000-0000-0000-0000-000000000001\r\n" +
+		"Forwarded: for=6.6.6.6;host=evil.test;proto=http\r\n" +
+		"X-Original-Url: /admin\r\n" +
+		"X_Rewrite_Url: /admin\r\n" +
+		"X-Forwarded-Host: evil.test\r\n" +
+		"X_Forwarded_Proto: http\r\n" +
+		"X-Forwarded-For: 6.6.6.6\r\n" +
+		"X-Forwarded-Prefix: /evil\r\n" +
+		"X-Forwarded-Port: 1\r\n" +
+		"X-Forwarded-Uri: /evil\r\n" +
+		"X-Forwarded-Method: DELETE\r\n" +
+		"X-Forwarded-Server: evil\r\n" +
+		"X-Real-Ip: 6.6.6.6\r\n" +
+		"X-Forwarded-Ssl: on\r\n" +
+		"Front-End-Https: on\r\n" +
+		"X_Custom_Thing: keep\r\n\r\n"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := req.Header
+	applyForwardedUserHeaders(h, &store.User{Email: "real@example.com", Name: "Real User"})
+
+	forged := map[string]bool{
+		"forwarded": true, "x-original-url": true, "x-rewrite-url": true,
+		"x-forwarded-ssl": true, "x-forwarded-scheme": true, "x-url-scheme": true, "front-end-https": true,
+		"x-real-ip": true,
+	}
+	for k, vs := range h {
+		norm := strings.ToLower(strings.ReplaceAll(k, "_", "-"))
+		if strings.HasPrefix(norm, "x-muvee-caller-") || forged[norm] ||
+			(strings.HasPrefix(norm, "x-forwarded-") && !strings.HasPrefix(norm, "x-forwarded-user")) {
+			t.Errorf("client-sent %q = %v reached the container", k, vs)
+		}
+	}
+	if h.Get("X-Forwarded-User") != "real@example.com" || h.Get("X_Custom_Thing") != "keep" {
+		t.Errorf("platform identity / unrelated header wrong: %v", h)
+	}
+}

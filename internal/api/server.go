@@ -5386,9 +5386,11 @@ func ensureStripFwdSessionMiddleware(cfg *traefikDynamicConfig) {
 }
 
 // stripUserHeadersMiddlewareName is a Traefik headers middleware that deletes
-// every X-Forwarded-User* identity header a client sent. It runs first on every
-// router that reaches a tenant (projects, aliases, bypass paths, tunnels,
-// domain-only placeholders):
+// every X-Forwarded-User* identity header a client sent, plus the other
+// request headers a tenant might trust but no hop in front of it writes
+// (edgeForgedHeaders, '_' spellings of traefikWrittenHeaders). It runs first
+// on every router that reaches a tenant (projects, aliases, bypass paths,
+// tunnels, domain-only placeholders):
 //
 //   - routes without ForwardAuth (bypass paths, public projects) would
 //     otherwise forward a client-sent identity verbatim;
@@ -5414,8 +5416,54 @@ var forwardedUserHeaders = []string{
 	"X-Forwarded-User-Provider",
 }
 
-// forwardedUserHeaderSpellings expands forwardedUserHeaders into every
-// spelling with each '-' written as '-' or '_' (36 names). Go and Traefik keep
+// edgeForgedHeaders are request headers a tenant framework may trust that no
+// hop in front of a tenant writes on the public entrypoints: muvee sets the
+// caller headers only on the mesh gateway (which reaches the container
+// directly, not through Traefik), and Traefik neither sets nor strips the
+// rest. Any copy arriving at the edge is therefore a client forgery, so every
+// '-'/'_' spelling — the canonical one included — is deleted:
+//
+//   - X-Muvee-Caller-*: the mesh caller identity tenants authorise on
+//     (docs/docs/project-mesh.md). X-Muvee-Caller-Id is not emitted by muvee
+//     but is the obvious guess for the id header, so it goes too;
+//   - Forwarded (RFC 7239): Rack 3, Spring and others take host/proto/for
+//     from it;
+//   - X-Original-Url / X-Rewrite-Url: IIS and Symfony path overrides;
+//   - X-Forwarded-Ssl / -Scheme, X-Url-Scheme, Front-End-Https: Rack/Rails
+//     scheme hints.
+var edgeForgedHeaders = []string{
+	"X-Muvee-Caller-Project",
+	"X-Muvee-Caller-Project-Id",
+	"X-Muvee-Caller-Id",
+	"Forwarded",
+	"X-Original-Url",
+	"X-Rewrite-Url",
+	"X-Forwarded-Ssl",
+	"X-Forwarded-Scheme",
+	"X-Url-Scheme",
+	"Front-End-Https",
+}
+
+// traefikWrittenHeaders are set by Traefik itself (entrypoint forwardedHeaders
+// or the reverse proxy) before any router middleware runs. Only their '_'
+// spellings are client forgeries: deleting the canonical name in a headers
+// middleware deletes Traefik's own value, and nothing writes it back (measured
+// on muvee-traefik, wiki muvee/auth/forwarded-user-header-spoofing §11.2).
+// strip_user_headers_test guards against a canonical name slipping in.
+var traefikWrittenHeaders = []string{
+	"X-Forwarded-Host",
+	"X-Forwarded-Proto",
+	"X-Forwarded-For",
+	"X-Forwarded-Prefix",
+	"X-Forwarded-Port",
+	"X-Forwarded-Uri",
+	"X-Forwarded-Method",
+	"X-Forwarded-Server",
+	"X-Real-Ip",
+}
+
+// headerSpellings expands base into every spelling with each '-' written as
+// '-' or '_' (2^dashes names, base itself first). Go and Traefik keep
 // X_Forwarded_User as its own key (X_forwarded_user), so deleting the
 // canonical name misses it, but WSGI/CGI and Rack fold '-' and '_' into the
 // same HTTP_X_FORWARDED_USER and hand the tenant the spoofed value (puma,
@@ -5423,22 +5471,42 @@ var forwardedUserHeaders = []string{
 // headers middleware deletes an empty-valued key with req.Header.Del, which
 // canonicalises it exactly as the incoming header name was (covered by the
 // real-Traefik regression, not by unit tests).
+func headerSpellings(base string) []string {
+	spellings := []string{""}
+	for i, part := range strings.Split(base, "-") {
+		if i == 0 {
+			spellings[0] = part
+			continue
+		}
+		next := make([]string, 0, 2*len(spellings))
+		for _, s := range spellings {
+			next = append(next, s+"-"+part, s+"_"+part)
+		}
+		spellings = next
+	}
+	return spellings
+}
+
+// forwardedUserHeaderSpellings is every '-'/'_' spelling of
+// forwardedUserHeaders (36 names).
 func forwardedUserHeaderSpellings() []string {
 	var out []string
 	for _, base := range forwardedUserHeaders {
-		spellings := []string{""}
-		for i, part := range strings.Split(base, "-") {
-			if i == 0 {
-				spellings[0] = part
-				continue
-			}
-			next := make([]string, 0, 2*len(spellings))
-			for _, s := range spellings {
-				next = append(next, s+"-"+part, s+"_"+part)
-			}
-			spellings = next
-		}
-		out = append(out, spellings...)
+		out = append(out, headerSpellings(base)...)
+	}
+	return out
+}
+
+// edgeStripHeaders is the key set of stripUserHeadersMiddlewareName: every
+// spelling of forwardedUserHeaders and edgeForgedHeaders, and only the
+// non-canonical spellings of traefikWrittenHeaders.
+func edgeStripHeaders() []string {
+	out := forwardedUserHeaderSpellings()
+	for _, base := range edgeForgedHeaders {
+		out = append(out, headerSpellings(base)...)
+	}
+	for _, base := range traefikWrittenHeaders {
+		out = append(out, headerSpellings(base)[1:]...)
 	}
 	return out
 }
@@ -5447,7 +5515,7 @@ func forwardedUserHeaderSpellings() []string {
 // cfg. An empty customRequestHeaders value deletes the header.
 func ensureStripUserHeadersMiddleware(cfg *traefikDynamicConfig) {
 	ensureMiddlewares(cfg)
-	spellings := forwardedUserHeaderSpellings()
+	spellings := edgeStripHeaders()
 	hdrs := make(map[string]string, len(spellings))
 	for _, h := range spellings {
 		hdrs[h] = ""
@@ -5960,17 +6028,43 @@ func stripPlatformCookies(h http.Header) {
 	}
 }
 
+// cliProxyForgedHeaders (canonical form) are deleted on the CLI proxy in
+// every '-'/'_' spelling. Unlike the Traefik edge, nothing in front of this
+// path writes X-Forwarded-* or X-Real-Ip, so their canonical names are client
+// forgeries here too; the ReverseProxy appends the real X-Forwarded-For after
+// the Director runs.
+var cliProxyForgedHeaders = func() map[string]bool {
+	m := map[string]bool{}
+	for _, list := range [][]string{edgeForgedHeaders, traefikWrittenHeaders} {
+		for _, h := range list {
+			m[http.CanonicalHeaderKey(h)] = true
+		}
+	}
+	return m
+}()
+
+// stripCLIProxyForgeries deletes, whatever the spelling ('_' is matched as
+// '-', like the mesh gateway's stripIdentityHeaders), every X-Forwarded-User*
+// and X-Muvee-Caller-* header and every cliProxyForgedHeaders entry.
+func stripCLIProxyForgeries(h http.Header) {
+	for k := range h {
+		ck := http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))
+		if strings.HasPrefix(ck, "X-Forwarded-User") || strings.HasPrefix(ck, "X-Muvee-Caller-") || cliProxyForgedHeaders[ck] {
+			delete(h, k)
+		}
+	}
+}
+
 func applyForwardedUserHeaders(h http.Header, user *store.User) {
 	// auth.ASCIIHeaderValue, not the raw value: a non-ASCII display name is
 	// deprecated obs-text that a strict upstream rejects at the parser, killing
 	// the whole request. Same guard as the forward-auth path.
 	//
-	// Drop every '-'/'_' spelling first: `projects curl -H X_Forwarded_User:…`
-	// lands under a key Set never touches, which WSGI/Rack tenants read as
-	// the identity (see forwardedUserHeaderSpellings).
-	for _, k := range forwardedUserHeaderSpellings() {
-		h.Del(k)
-	}
+	// Drop every client-sent header muvee owns or a tenant might trust first,
+	// in every '-'/'_' spelling: `projects curl -H X_Forwarded_User:…` lands
+	// under a key Set never touches, which WSGI/Rack tenants read as the
+	// identity (see headerSpellings).
+	stripCLIProxyForgeries(h)
 	h.Set("X-Forwarded-User", auth.ASCIIHeaderValue(user.Email))
 	h.Set("X-Forwarded-User-Name", auth.ASCIIHeaderValue(user.Name))
 	h.Set("X-Forwarded-User-Avatar", auth.ASCIIHeaderValue(user.AvatarURL))
