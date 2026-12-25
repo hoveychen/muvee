@@ -138,13 +138,23 @@ func TestTraefikConfig_FwdIsolation_PG(t *testing.T) {
 			t.Errorf("router %q not generated", router)
 			return ""
 		}
-		if len(r.Middlewares) != 1 {
+		chain := r.Middlewares
+		// Cloudflare Tunnel routers first strip the forgeable forwarding
+		// headers (muvee-strip-cf-forwarded), then set the audience.
+		if len(r.EntryPoints) == 1 && r.EntryPoints[0] == cfTunnelEntryPoint {
+			if len(chain) == 0 || chain[0] != stripCFForwardedMiddlewareName {
+				t.Errorf("router %q middlewares = %v, want %s first", router, chain, stripCFForwardedMiddlewareName)
+				return ""
+			}
+			chain = chain[1:]
+		}
+		if len(chain) != 1 {
 			t.Errorf("router %q middlewares = %v, want exactly one headers middleware", router, r.Middlewares)
 			return ""
 		}
-		mw := cfg.HTTP.Middlewares[r.Middlewares[0]]
+		mw := cfg.HTTP.Middlewares[chain[0]]
 		if mw.Headers == nil || mw.ForwardAuth != nil || mw.Plugin != nil {
-			t.Errorf("router %q middleware %q = %+v, want a plain headers middleware", router, r.Middlewares[0], mw)
+			t.Errorf("router %q middleware %q = %+v, want a plain headers middleware", router, chain[0], mw)
 			return ""
 		}
 		v, ok := mw.Headers.CustomRequestHeaders["X-Muvee-Aud"]

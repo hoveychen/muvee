@@ -31,20 +31,75 @@ var forwardedUserHeaderSet = []string{
 func wantStripSpellings() []string {
 	var out []string
 	for _, base := range forwardedUserHeaderSet {
-		parts := strings.Split(base, "-")
-		for mask := 0; mask < 1<<(len(parts)-1); mask++ {
-			var b strings.Builder
-			b.WriteString(parts[0])
-			for i, p := range parts[1:] {
-				if mask&(1<<i) != 0 {
-					b.WriteByte('_')
-				} else {
-					b.WriteByte('-')
-				}
-				b.WriteString(p)
+		out = append(out, allSpellings(base)...)
+	}
+	return out
+}
+
+// allSpellings is base with each '-' independently written as '-' or '_'
+// (mask 0 is base itself).
+func allSpellings(base string) []string {
+	parts := strings.Split(base, "-")
+	var out []string
+	for mask := 0; mask < 1<<(len(parts)-1); mask++ {
+		var b strings.Builder
+		b.WriteString(parts[0])
+		for i, p := range parts[1:] {
+			if mask&(1<<i) != 0 {
+				b.WriteByte('_')
+			} else {
+				b.WriteByte('-')
 			}
-			out = append(out, b.String())
+			b.WriteString(p)
 		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// wantEdgeForged are headers no hop in front of a tenant writes — muvee
+// never hands them to a tenant over the public entrypoints, Traefik neither
+// sets nor strips them — so every spelling, the canonical one included, is a
+// client forgery: mesh caller identity (project-mesh.md), RFC 7239 Forwarded,
+// IIS/Symfony URL overrides, and Rack/Rails scheme hints.
+var wantEdgeForged = []string{
+	"X-Muvee-Caller-Project",
+	"X-Muvee-Caller-Project-Id",
+	"X-Muvee-Caller-Id",
+	"Forwarded",
+	"X-Original-Url",
+	"X-Rewrite-Url",
+	"X-Forwarded-Ssl",
+	"X-Forwarded-Scheme",
+	"X-Url-Scheme",
+	"Front-End-Https",
+}
+
+// wantTraefikWritten are set by Traefik's entrypoint (forwardedHeaders) or
+// reverse proxy before the router's middlewares run. A headers middleware that
+// deletes the canonical name deletes Traefik's own value and nothing puts it
+// back (measured, wiki §11.2), so only the '_' spellings may be listed.
+var wantTraefikWritten = []string{
+	"X-Forwarded-Host",
+	"X-Forwarded-Proto",
+	"X-Forwarded-For",
+	"X-Forwarded-Prefix",
+	"X-Forwarded-Port",
+	"X-Forwarded-Uri",
+	"X-Forwarded-Method",
+	"X-Forwarded-Server",
+	"X-Real-Ip",
+}
+
+// wantEdgeStripHeaders is the full key set of muvee-strip-user-headers:
+// identity (36) + always-forged (all spellings) + Traefik-written ('_' only).
+func wantEdgeStripHeaders() []string {
+	out := wantStripSpellings()
+	for _, base := range wantEdgeForged {
+		out = append(out, allSpellings(base)...)
+	}
+	for _, base := range wantTraefikWritten {
+		out = append(out, allSpellings(base)[1:]...)
 	}
 	return out
 }
@@ -62,10 +117,11 @@ func checkStripUserHeadersMiddleware(t *testing.T, cfg *traefikDynamicConfig) {
 		t.Fatalf("muvee-strip-user-headers = %+v, want a plain headers middleware", mw)
 	}
 	got := mw.Headers.CustomRequestHeaders
-	want := wantStripSpellings()
+	want := wantEdgeStripHeaders()
 	if len(got) != len(want) {
 		t.Errorf("customRequestHeaders has %d entries %v, want exactly the %d spellings %v", len(got), sortedKeys(got), len(want), want)
 	}
+	checkNoTraefikCanonical(t, "muvee-strip-user-headers", got)
 	for _, h := range want {
 		v, ok := got[h]
 		if !ok {
@@ -90,15 +146,57 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// The strip middleware covers all 36 '-'/'_' spellings, including the mixed
-// ones a client can send to dodge an exact-name match.
+// checkNoTraefikCanonical is the guard for wiki §11.2: a strip middleware must
+// never name (in any letter case — Traefik deletes with req.Header.Del, which
+// canonicalises) the canonical form of a header Traefik itself writes.
+func checkNoTraefikCanonical(t *testing.T, mwName string, hdrs map[string]string) {
+	t.Helper()
+	for k := range hdrs {
+		for _, canon := range wantTraefikWritten {
+			if http.CanonicalHeaderKey(k) == canon {
+				t.Errorf("%s deletes %q: that is Traefik's own %s value and nothing writes it back", mwName, k, canon)
+			}
+		}
+	}
+}
+
+// T-a: beyond the identity set, the edge strip covers the mesh caller headers,
+// Forwarded and the URL/scheme overrides in every spelling, and the '_'
+// spellings of the Traefik-written X-Forwarded-* / X-Real-Ip.
+func TestStripUserHeadersMiddleware_EdgeHeaders(t *testing.T) {
+	cfg := newTestTraefikConfig()
+	ensureStripUserHeadersMiddleware(cfg)
+	got := cfg.HTTP.Middlewares["muvee-strip-user-headers"].Headers.CustomRequestHeaders
+	for _, h := range []string{
+		"X-Muvee-Caller-Project", "X_Muvee_Caller_Project", "X-Muvee-Caller-Project-Id", "X_Muvee-Caller_Project-Id",
+		"X-Muvee-Caller-Id", "X_Muvee_Caller_Id",
+		"Forwarded", "X-Original-Url", "X_Original_Url", "X-Rewrite_Url",
+		"X-Forwarded-Ssl", "X_Forwarded_Scheme", "X-Url-Scheme", "Front_End_Https",
+		"X_Forwarded_Host", "X-Forwarded_For", "X_Forwarded-Proto", "X_Forwarded_Prefix",
+		"X_Forwarded_Port", "X_Forwarded_Uri", "X_Forwarded_Method", "X_Forwarded_Server", "X_Real_Ip", "X-Real_Ip",
+	} {
+		if v, ok := got[h]; !ok || v != "" {
+			t.Errorf("customRequestHeaders[%q] = %q (present=%v), want present with \"\"", h, v, ok)
+		}
+	}
+	checkStripUserHeadersMiddleware(t, cfg)
+}
+
+// T-b (guard): the canonical X-Forwarded-Host/Proto/For/... and X-Real-Ip are
+// Traefik's own values by the time the middleware runs; listing them would
+// silently drop them for every tenant.
+func TestStripUserHeadersMiddleware_KeepsTraefikCanonical(t *testing.T) {
+	cfg := newTestTraefikConfig()
+	ensureStripUserHeadersMiddleware(cfg)
+	checkNoTraefikCanonical(t, "muvee-strip-user-headers", cfg.HTTP.Middlewares["muvee-strip-user-headers"].Headers.CustomRequestHeaders)
+}
+
+// The strip middleware covers all 36 '-'/'_' identity spellings, including the
+// mixed ones a client can send to dodge an exact-name match.
 func TestStripUserHeadersMiddleware_UnderscoreSpellings(t *testing.T) {
 	cfg := newTestTraefikConfig()
 	ensureStripUserHeadersMiddleware(cfg)
 	got := cfg.HTTP.Middlewares["muvee-strip-user-headers"].Headers.CustomRequestHeaders
-	if len(got) != 36 {
-		t.Errorf("customRequestHeaders has %d entries, want 36: %v", len(got), sortedKeys(got))
-	}
 	for _, h := range []string{
 		"X-Forwarded-User", "X_Forwarded_User", "X-Forwarded_User", "X_Forwarded-User",
 		"X-Forwarded-User-Id", "X_Forwarded_User_Id", "X-Forwarded_User-Id", "X-Forwarded-User_Id",
@@ -125,6 +223,17 @@ func TestStripUserHeadersMiddleware_DeletesWireSpellings(t *testing.T) {
 		"X_Forwarded_User_Name: Evil\r\n" +
 		"X-Forwarded-User_Avatar: http://evil.test/a.png\r\n" +
 		"X_Forwarded-User-Provider: evil-prov\r\n" +
+		"X-Muvee-Caller-Project: site-admin-tool\r\n" +
+		"x_muvee_caller_project-id: 00000000-0000-0000-0000-000000000001\r\n" +
+		"Forwarded: for=6.6.6.6;host=evil.test;proto=http\r\n" +
+		"X_Original_Url: /admin\r\n" +
+		"x-rewrite-url: /admin\r\n" +
+		"X-Forwarded-Ssl: on\r\n" +
+		"X_Forwarded_Host: evil.test\r\n" +
+		"X_Forwarded_Proto: http\r\n" +
+		"X_REAL_IP: 6.6.6.6\r\n" +
+		"X-Forwarded-Host: site.test\r\n" +
+		"X-Real-Ip: 198.51.100.1\r\n" +
 		"X-Forwarded-For: 203.0.113.9\r\n" +
 		"X_Custom_Thing: keep\r\n\r\n"
 	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
@@ -140,12 +249,18 @@ func TestStripUserHeadersMiddleware_DeletesWireSpellings(t *testing.T) {
 	}
 	for k, vs := range req.Header {
 		norm := strings.ToLower(strings.ReplaceAll(k, "_", "-"))
-		if strings.HasPrefix(norm, "x-forwarded-user") {
-			t.Errorf("identity header %q = %v survived the strip middleware", k, vs)
+		if strings.HasPrefix(norm, "x-forwarded-user") || strings.HasPrefix(norm, "x-muvee-caller-") ||
+			norm == "forwarded" || norm == "x-original-url" || norm == "x-rewrite-url" || norm == "x-forwarded-ssl" {
+			t.Errorf("forged header %q = %v survived the strip middleware", k, vs)
+		}
+		if strings.Contains(k, "_") && (norm == "x-forwarded-host" || norm == "x-forwarded-proto" || norm == "x-real-ip") {
+			t.Errorf("underscore spelling %q = %v survived the strip middleware", k, vs)
 		}
 	}
-	if req.Header.Get("X-Forwarded-For") != "203.0.113.9" || req.Header.Get("X_Custom_Thing") != "keep" {
-		t.Errorf("unrelated headers must pass through: %v", req.Header)
+	// Canonical X-Forwarded-* / X-Real-Ip stand in for Traefik's own values.
+	if req.Header.Get("X-Forwarded-For") != "203.0.113.9" || req.Header.Get("X-Forwarded-Host") != "site.test" ||
+		req.Header.Get("X-Real-Ip") != "198.51.100.1" || req.Header.Get("X_Custom_Thing") != "keep" {
+		t.Errorf("Traefik-written and unrelated headers must pass through: %v", req.Header)
 	}
 }
 

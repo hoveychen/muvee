@@ -28,10 +28,15 @@ curl http://backend.muvee.internal/api/items
 
 `Host` 保持为 `<prefix>.muvee.internal`。调用方自己带的 `X-Muvee-Caller-*`、`X-Forwarded-User*` header 会在转发前被**删除**，所以调用方无法冒充别的项目或已登录用户。mesh 请求永远不带 `X-Forwarded-User`——项目间调用请用 caller header 做授权。
 
+从 v1.43.4 起，平台还会在公网 Traefik 入口和 `muveectl projects curl` 代理上剥离 `X-Muvee-Caller-*`（所有 `-`/`_` 拼写），公网客户端无法注入。这个保证只覆盖经过 Traefik 或 mesh 网关的请求：直连节点已发布的宿主端口、或直连 muvee-server 8080 端口的请求不经过滤，可以携带任意 header（见[安全说明](#安全说明)）。
+
 ```python
 # Python / Flask
 caller = request.headers.get("X-Muvee-Caller-Project")
-if caller is not None:
+host = request.host.split(":")[0]
+# 纵深防御：mesh 调用的 Host 一定是 <prefix>.muvee.internal。
+# 它挡不住直连宿主端口的客户端——对方可以随意填 Host。
+if caller is not None and host.endswith(".muvee.internal"):
     ...  # 同 owner 的其他项目在调用
 ```
 
@@ -125,6 +130,6 @@ agent 重启或升级期间，网关会短暂不可用：
 mesh 是在你信任的节点内部提供的便利边界，不是硬隔离边界。
 
 - **跨 owner 直连是可能的（v1 已知限制）。** 所有调用方共用 `muvee-mesh` 网络，容器可以绕过网关，**按 mesh IP 和容器端口**直接连到其他项目的容器，不论 owner。网关的 owner 校验和「允许访问」开关只对经 `<prefix>.muvee.internal` 发起的调用生效。
-- **已发布端口对任何项目容器都可达。** 这在 mesh 之前就存在：节点上的任何项目容器（不论是否在 mesh 上）都能直连任一项目的 `HOST_IP:<宿主端口>`，绕过 Traefik，也就绕过了 ForwardAuth——而且这种直连请求可以随意携带 `X-Forwarded-User` 或 `X-Muvee-Caller-*`。ForwardAuth 和这些 header 防的是公网，防不了同节点上的其他工作负载。
+- **已发布端口对任何项目容器都可达。** 这在 mesh 之前就存在：节点上的任何项目容器（不论是否在 mesh 上）都能直连任一项目的 `HOST_IP:<宿主端口>`，绕过 Traefik，也就绕过了 ForwardAuth——而且这种直连请求可以随意携带 `X-Forwarded-User` 或 `X-Muvee-Caller-*`。平台在 mesh 网关和（v1.43.4 起）公网 Traefik 入口上剥离客户端自带的这些 header，但直连已发布宿主端口或 muvee-server 8080 端口的请求没有任何过滤：它们不在「只经 Traefik 访问」的保证之内。校验 `Host` 以 `.muvee.internal` 结尾只算纵深防御，直连方可以随意填 `Host`。
 
 如果某个项目绝不能被节点上的其他工作负载访问，请把它部署在只与可信项目共享的节点上。

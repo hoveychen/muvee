@@ -170,18 +170,48 @@ func TestTraefikConfig_StripForwardedUserHeaders_PG(t *testing.T) {
 	// Public: strip → embed-bridge. Bypass: strip → cookie strip.
 	eb := embedBridgeMiddlewareName
 	sf := stripFwdSessionMiddlewareName
+	// Cloudflare Tunnel siblings additionally strip the forgeable forwarding
+	// headers right after the identity strip, ahead of ForwardAuth.
+	cs := "muvee-strip-cf-forwarded"
 	for _, sfx := range []string{"", cfTunnelRouterSuffix} {
-		expect("xfus-priv"+sfx, strip, "xfus-priv-auth", eb)
-		expect("xfus-priv-bypass-0"+sfx, strip, sf)
-		expect("xfus-priv-bypass-1"+sfx, strip, sf)
-		expect("xfus-pub"+sfx, strip, eb)
-		expect("tunnel-xfus-bound"+sfx, strip, "tunnel-xfus-bound-auth", eb)
-		expect("tunnel-xfus-bound-bypass-0"+sfx, strip, sf)
-		expect("tunnel-t-xfus-fox"+sfx, strip, "tunnel-t-xfus-fox-auth", eb)
-		expect("tunnel-t-xfus-open"+sfx, strip, eb)
-		expect("domain-xfus-dpriv"+sfx, strip, "domain-xfus-dpriv-auth", eb)
-		expect("domain-xfus-dpriv-bypass-0"+sfx, strip, sf)
-		expect("domain-xfus-dpub"+sfx, strip, eb)
+		var c []string
+		if sfx != "" {
+			c = []string{cs}
+		}
+		w := func(rest ...string) []string { return append(append([]string{strip}, c...), rest...) }
+		expect("xfus-priv"+sfx, w("xfus-priv-auth", eb)...)
+		expect("xfus-priv-bypass-0"+sfx, w(sf)...)
+		expect("xfus-priv-bypass-1"+sfx, w(sf)...)
+		expect("xfus-pub"+sfx, w(eb)...)
+		expect("tunnel-xfus-bound"+sfx, w("tunnel-xfus-bound-auth", eb)...)
+		expect("tunnel-xfus-bound-bypass-0"+sfx, w(sf)...)
+		expect("tunnel-t-xfus-fox"+sfx, w("tunnel-t-xfus-fox-auth", eb)...)
+		expect("tunnel-t-xfus-open"+sfx, w(eb)...)
+		expect("domain-xfus-dpriv"+sfx, w("domain-xfus-dpriv-auth", eb)...)
+		expect("domain-xfus-dpriv-bypass-0"+sfx, w(sf)...)
+		expect("domain-xfus-dpub"+sfx, w(eb)...)
+	}
+	// Every cftunnel router (tenant, /_oauth device-flow, panel) strips the
+	// forgeable forwarding headers before anything reads them; no websecure
+	// router does.
+	for name, r := range cfg.HTTP.Routers {
+		onCF := len(r.EntryPoints) == 1 && r.EntryPoints[0] == cfTunnelEntryPoint
+		idx := -1
+		for i, m := range r.Middlewares {
+			if m == cs {
+				idx = i
+			}
+		}
+		wantIdx := -1
+		if onCF {
+			wantIdx = 0
+			if len(r.Middlewares) > 0 && r.Middlewares[0] == strip {
+				wantIdx = 1
+			}
+		}
+		if idx != wantIdx {
+			t.Errorf("router %q (cftunnel=%v) middlewares = %v, want %s at index %d", name, onCF, r.Middlewares, cs, wantIdx)
+		}
 	}
 	// Aliases inherit the primary router's chain (the copy is taken after the
 	// strip middleware is in place), and get their own bypass routers.

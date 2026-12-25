@@ -121,7 +121,7 @@ const userEmail = req.headers["x-forwarded-user"]
 
 ### 项目互访（`--allow-project-access`）
 
-同一 owner 的项目可以在容器内通过 `http://<域名前缀>.muvee.internal/` 免凭据互相调用，目标项目会收到 `X-Muvee-Caller-Project` / `X-Muvee-Caller-Project-Id`。开关在被调用方，**默认开启**：
+同一 owner 的项目可以在容器内通过 `http://<域名前缀>.muvee.internal/` 免凭据互相调用，目标项目会收到 `X-Muvee-Caller-Project` / `X-Muvee-Caller-Project-Id`。平台在 mesh 网关和（v1.43.4 起）公网 Traefik 入口上剥离客户端自带的这两个 header，但直连节点已发布宿主端口或 muvee-server 8080 端口时不过滤，详见 Project Mesh 的安全说明。开关在被调用方，**默认开启**：
 
 ```bash
 muveectl projects update PROJECT_ID --allow-project-access=false   # 拒绝其他项目调用

@@ -190,7 +190,7 @@ const userEmail = req.headers["x-forwarded-user"]
 
 ### Project-to-Project Access (`--allow-project-access`)
 
-Projects of the same owner can call each other from inside their containers at `http://<domain prefix>.muvee.internal/` without credentials; the target receives `X-Muvee-Caller-Project` / `X-Muvee-Caller-Project-Id`. The switch is on the target and is **on by default**:
+Projects of the same owner can call each other from inside their containers at `http://<domain prefix>.muvee.internal/` without credentials; the target receives `X-Muvee-Caller-Project` / `X-Muvee-Caller-Project-Id`. The platform strips client-sent copies of these headers at the mesh gateway and (since v1.43.4) at the public Traefik entrypoints, but not on a node's published host ports or muvee-server's port 8080 — see the Project Mesh security notes. The switch is on the target and is **on by default**:
 
 ```bash
 muveectl projects update PROJECT_ID --allow-project-access=false   # refuse calls from other projects
