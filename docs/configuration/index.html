@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.7.0">
 <title data-rh="true">Configuration Reference | muvee</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://hoveychen.github.io/muvee/docs/configuration"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" property="og:locale:alternate" content="zh"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Configuration Reference | muvee"><meta data-rh="true" name="description" content="All configuration is via environment variables."><meta data-rh="true" property="og:description" content="All configuration is via environment variables."><link data-rh="true" rel="icon" href="/muvee/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://hoveychen.github.io/muvee/docs/configuration"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/docs/configuration" hreflang="en"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/zh/docs/configuration" hreflang="zh"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/docs/configuration" hreflang="x-default"><link rel="stylesheet" href="/muvee/assets/css/styles.57b27fd8.css">
-<script src="/muvee/assets/js/runtime~main.b00edb52.js" defer="defer"></script>
+<script src="/muvee/assets/js/runtime~main.e364df86.js" defer="defer"></script>
 <script src="/muvee/assets/js/main.a0f63c22.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -81,9 +81,9 @@ resolver. It also adds panel routers for <code>&lt;base&gt;</code> and <code>app
 Certificates panel lists these hosts as <strong>Cloudflare</strong>.</p>
 <p>Limits on tunnel domains:</p>
 <ul>
-<li><strong>TCP routes</strong> are not available. They depend on SNI passthrough on
-<code>:443</code>, which the tunnel doesn&#x27;t carry. They stay reachable on the ACME
-domains.</li>
+<li><strong>TCP routes</strong> are not available, with or without <code>--tcp-passthrough</code>. They
+match on the SNI of the raw connection to <code>:443</code>, which the tunnel doesn&#x27;t
+carry. They stay reachable on the ACME domains.</li>
 <li><strong>Uploads</strong>: Cloudflare caps a request body at 100 MB on the Free and Pro
 plans. Use an ACME domain for large <code>muveectl dataset push</code> uploads.
 <code>registry.&lt;base&gt;</code> and <code>traefik.&lt;base&gt;</code> are not served on tunnel domains.</li>

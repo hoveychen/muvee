@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.7.0">
 <title data-rh="true">配置参考 | muvee</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://hoveychen.github.io/muvee/zh/docs/configuration"><meta data-rh="true" property="og:locale" content="zh"><meta data-rh="true" property="og:locale:alternate" content="en"><meta data-rh="true" name="docusaurus_locale" content="zh"><meta data-rh="true" name="docsearch:language" content="zh"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="配置参考 | muvee"><meta data-rh="true" name="description" content="所有配置均通过环境变量设置。"><meta data-rh="true" property="og:description" content="所有配置均通过环境变量设置。"><link data-rh="true" rel="icon" href="/muvee/zh/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://hoveychen.github.io/muvee/zh/docs/configuration"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/docs/configuration" hreflang="en"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/zh/docs/configuration" hreflang="zh"><link data-rh="true" rel="alternate" href="https://hoveychen.github.io/muvee/docs/configuration" hreflang="x-default"><link rel="stylesheet" href="/muvee/zh/assets/css/styles.57b27fd8.css">
-<script src="/muvee/zh/assets/js/runtime~main.84f41a7f.js" defer="defer"></script>
+<script src="/muvee/zh/assets/js/runtime~main.d7fbdda8.js" defer="defer"></script>
 <script src="/muvee/zh/assets/js/main.53f0f6ff.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -45,7 +45,7 @@
 <p>工作方式：<code>cloudflared</code> 与 Traefik 共用网络命名空间，把请求转发到 Traefik 的 <code>cftunnel</code> 入口（<code>:8000</code>）。该入口是明文 HTTP，不映射到宿主机，并且只信任来自回环地址的 <code>X-Forwarded-*</code>，因此应用拿到的是真实客户端 IP 和 <code>X-Forwarded-Proto: https</code>。muvee-server 把隧道域名下的所有 host 都放到这个入口上，不配证书解析器。它还会为 <code>&lt;base&gt;</code> 和 <code>app.&lt;base&gt;</code> 生成面板路由和 <code>/_oauth</code> 路由，不需要额外的 compose label。后台「证书」面板中，这些 host 显示为「Cloudflare 托管」。</p>
 <p>隧道域名的限制：</p>
 <ul>
-<li><strong>TCP 路由不可用</strong>：它依赖 <code>:443</code> 上的 SNI 透传，隧道不转发这类流量。ACME 域名上的 TCP 路由不受影响。</li>
+<li><strong>TCP 路由不可用</strong>（加不加 <code>--tcp-passthrough</code> 都一样）：它按 <code>:443</code> 原始连接里的 SNI 分流，隧道不转发这类流量。ACME 域名上的 TCP 路由不受影响。</li>
 <li><strong>上传大小</strong>：Cloudflare Free / Pro 套餐单个请求体上限 100 MB。大文件 <code>muveectl dataset push</code> 请走 ACME 域名。隧道域名下不提供 <code>registry.&lt;base&gt;</code> 和 <code>traefik.&lt;base&gt;</code>。</li>
 <li><strong>二级子域名</strong>（如 <code>a.b.example.net</code>）不在 Cloudflare 免费 Universal SSL 证书的覆盖范围内。</li>
 <li>与其他额外根域名一样，需要把隧道域名的 OAuth 回调注册到各个 provider。</li>
@@ -56,8 +56,8 @@
 <table><thead><tr><th>键</th><th>默认值</th><th>说明</th></tr></thead><tbody><tr><td><code>auto_deploy_master_enabled</code></td><td><code>true</code></td><td>两条自动部署触发路径的全局开关。</td></tr><tr><td><code>auto_deploy_poll_interval_seconds</code></td><td><code>60</code></td><td>外部仓库的 git 轮询间隔（最小 <code>10</code>）。</td></tr><tr><td><code>auto_deploy_image_watch_interval_seconds</code></td><td><code>600</code></td><td>compose 项目的 image-digest 轮询间隔（最小 <code>60</code>）。</td></tr><tr><td><code>enabled_project_types</code></td><td><em>(空)</em></td><td>允许创建的项目类型白名单，逗号分隔。留空 = 不作限制。</td></tr></tbody></table>
 <p>完整行为与项目级开关，详见 <a href="/muvee/zh/docs/auto-deploy">自动部署</a>。</p>
 <h3 class="anchor anchorWithStickyNavbar_pE4O" id="限制可创建的项目类型">限制可创建的项目类型<a href="#限制可创建的项目类型" class="hash-link" aria-label="限制可创建的项目类型的直接链接" title="限制可创建的项目类型的直接链接">​</a></h3>
-<p><code>enabled_project_types</code> 用来收窄这台平台允许新建哪些项目类型，在
-<strong>管理员 → 设置 → 可创建的项目  类型</strong> 里编辑。合法取值为 <code>deployment</code>、
+<p><code>enabled_project_types</code> 用来收窄这台平台允许新建哪些项目 类型，在
+<strong>管理员 → 设置 → 可创建的项目类型</strong> 里编辑。合法取值为 <code>deployment</code>、
 <code>compose</code>、<code>image</code>、<code>build</code>、<code>domain_only</code>；留空表示全部允许（包括未来版本新增的类型）。</p>
 <p>典型场景是控制面机器内存吃紧：<code>deployment</code> 和 <code>build</code> 都会在构建节点上跑
 <code>docker build</code>，把白名单设成 <code>compose,image,domain_only</code> 就只保留那些直接拉
