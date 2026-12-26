@@ -260,3 +260,63 @@ func TestTCPRouteChangedDetectsBothFields(t *testing.T) {
 		}
 	}
 }
+
+// ── TLS passthrough (migration 062) ─────────────────────────────────────
+
+func passthroughDep(prefix string, port int) *store.RunningDeploymentInfo {
+	dep := tcpDep(prefix, &port)
+	dep.TCPTLSPassthrough = true
+	return dep
+}
+
+// The whole tls block must be exactly {"passthrough":true}: a certResolver or
+// domains next to it would make Traefik request certs nobody serves. The shape
+// was checked against a live traefik:v3.6.1 over the HTTP provider on
+// 2026-12-26.
+func TestAddTCPRoutePassthrough(t *testing.T) {
+	s := &Server{baseDomain: "a.test", baseDomains: []string{"a.test", "b.test"}}
+	cfg := traefikDynamicConfig{}
+	s.addTCPRoute(&cfg, passthroughDep("dev", 9443))
+	want := "{\"tcp\":{\"routers\":{\"dev-tcp\":{\"rule\":\"(HostSNI(`dev.a.test`) || HostSNI(`dev.b.test`))\"," +
+		`"entryPoints":["websecure"],"service":"dev-tcp","tls":{"passthrough":true}}},` +
+		`"services":{"dev-tcp":{"loadBalancer":{"servers":[{"address":"10.0.0.5:9443"}]}}}}}`
+	if got := mustJSON(t, cfg); got != want {
+		t.Errorf("passthrough config\n got %s\nwant %s", got, want)
+	}
+}
+
+// A terminating route must serialise byte for byte as it did before 062.
+func TestAddTCPRouteTerminatingUnchanged(t *testing.T) {
+	s := &Server{baseDomain: "a.test"}
+	cfg := traefikDynamicConfig{}
+	s.addTCPRoute(&cfg, tcpDep("lkturn", intp(5349)))
+	want := "{\"tcp\":{\"routers\":{\"lkturn-tcp\":{\"rule\":\"HostSNI(`lkturn.a.test`)\"," +
+		`"entryPoints":["websecure"],"service":"lkturn-tcp","tls":{"certResolver":"letsencrypt","domains":[{"main":"lkturn.a.test"}]}}},` +
+		`"services":{"lkturn-tcp":{"loadBalancer":{"servers":[{"address":"10.0.0.5:5349"}]}}}}}`
+	if got := mustJSON(t, cfg); got != want {
+		t.Errorf("terminating config\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestValidateTCPRouteClearsPassthroughWithRoute(t *testing.T) {
+	p := &store.Project{DomainPrefix: "app", TCPTLSPassthrough: true}
+	if err := validateTCPRoute(p); err != nil {
+		t.Fatal(err)
+	}
+	if p.TCPTLSPassthrough {
+		t.Error("passthrough survived a cleared route")
+	}
+	p = &store.Project{DomainPrefix: "app", TCPDomainPrefix: strp("dev"), TCPHostPort: intp(9443), TCPTLSPassthrough: true}
+	if err := validateTCPRoute(p); err != nil || !p.TCPTLSPassthrough {
+		t.Errorf("passthrough on a real route: err=%v flag=%v", err, p.TCPTLSPassthrough)
+	}
+}
+
+func TestTCPRouteChangedDetectsPassthrough(t *testing.T) {
+	base := &store.Project{TCPDomainPrefix: strp("dev"), TCPHostPort: intp(9443)}
+	on := *base
+	on.TCPTLSPassthrough = true
+	if !tcpRouteChanged(base, &on) || !tcpRouteChanged(&on, base) {
+		t.Error("toggling passthrough not detected — the admin gate would be skipped")
+	}
+}

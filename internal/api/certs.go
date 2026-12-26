@@ -112,7 +112,9 @@ func parseLeafCert(b64 string) *x509.Certificate {
 // expectedDomains enumerates every hostname muvee expects Traefik to serve
 // over HTTPS: the control-plane base domain, the fixed registry/traefik
 // subdomains, every running project, and every live tunnel. The order here
-// drives display order in the admin UI.
+// drives display order in the admin UI. TCP-route hostnames are not listed; a
+// passthrough one must never be, since no ACME cert is requested for it and it
+// would show as pending forever.
 func (s *Server) expectedDomains(ctx context.Context) []CertStatus {
 	items := []CertStatus{}
 	if s.baseDomain == "" {
