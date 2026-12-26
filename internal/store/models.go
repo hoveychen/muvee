@@ -192,6 +192,11 @@ type Project struct {
 	// its own compose file; muvee only routes. Admin-only writable.
 	TCPDomainPrefix *string `db:"tcp_domain_prefix"    json:"tcp_domain_prefix,omitempty"`
 	TCPHostPort     *int    `db:"tcp_host_port"        json:"tcp_host_port,omitempty"`
+	// TCPTLSPassthrough makes that route forward the encrypted stream as is:
+	// Traefik only reads the SNI, the project terminates TLS with its own
+	// certificate (and can verify client certificates), and no ACME cert is
+	// requested for the hostname. False = terminate at Traefik (migration 062).
+	TCPTLSPassthrough bool `db:"tcp_tls_passthrough" json:"tcp_tls_passthrough"`
 	CreatedAt     time.Time  `db:"created_at"           json:"created_at"`
 	UpdatedAt     time.Time  `db:"updated_at"           json:"updated_at"`
 	// EnabledProviders is a comma-separated whitelist of OAuth provider names
@@ -407,6 +412,8 @@ type RunningDeploymentInfo struct {
 	// TCP router; the Traefik config generator skips it.
 	TCPDomainPrefix string `db:"tcp_domain_prefix"`
 	TCPHostPort     *int   `db:"tcp_host_port"`
+	// TCPTLSPassthrough: forward the TLS stream untouched (migration 062).
+	TCPTLSPassthrough bool `db:"tcp_tls_passthrough"`
 	AccessMode         string     `db:"access_mode"`
 	HostIP             string     `db:"host_ip"`
 	HostPort           int        `db:"host_port"`

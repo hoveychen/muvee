@@ -153,9 +153,9 @@ Certificates panel lists these hosts as **Cloudflare**.
 
 Limits on tunnel domains:
 
-- **TCP routes** are not available. They depend on SNI passthrough on
-  `:443`, which the tunnel doesn't carry. They stay reachable on the ACME
-  domains.
+- **TCP routes** are not available, with or without `--tcp-passthrough`. They
+  match on the SNI of the raw connection to `:443`, which the tunnel doesn't
+  carry. They stay reachable on the ACME domains.
 - **Uploads**: Cloudflare caps a request body at 100 MB on the Free and Pro
   plans. Use an ACME domain for large `muveectl dataset push` uploads.
   `registry.<base>` and `traefik.<base>` are not served on tunnel domains.

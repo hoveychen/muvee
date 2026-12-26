@@ -159,6 +159,17 @@ muveectl projects create --name NAME --image-ref REF \
 #   corporate networks allow only 443, but Traefik already owns 443 on the node.
 #   The backend holds no certificate (LiveKit calls this `turn.external_tls`).
 #
+#   --tcp-passthrough: Traefik only reads the SNI and forwards the encrypted
+#   stream untouched. Use it when the project must terminate TLS itself, e.g. to
+#   verify client certificates (mutual TLS):
+#
+#   muveectl projects update ID --tcp-domain device-api --tcp-port 9443 --tcp-passthrough
+#   muveectl projects update ID --tcp-passthrough=false   # Traefik terminates again
+#
+#   The project then serves its own certificate for the hostname; muvee requests
+#   none. Muvee sign-in does not apply to any TCP route, and the project sees
+#   Traefik's address, not the client's. --clear-tcp-route resets this too.
+#
 #   **muvee does not publish --tcp-port** — declare it in your own compose
 #   `ports:` (see above). muvee only routes.
 #

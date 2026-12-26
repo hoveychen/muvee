@@ -2225,7 +2225,7 @@ func (s *Server) checkFixedNodeAndPortFree(ctx context.Context, nodeID uuid.UUID
 	return 0, nil
 }
 
-// tcpRouteChanged reports whether either TCP-route field differs, so an
+// tcpRouteChanged reports whether any TCP-route field differs, so an
 // unrelated PATCH doesn't get bounced by the admin gate.
 func tcpRouteChanged(existing, updated *store.Project) bool {
 	sameStr := func(a, b *string) bool {
@@ -2241,7 +2241,22 @@ func tcpRouteChanged(existing, updated *store.Project) bool {
 		return *a == *b
 	}
 	return !sameStr(existing.TCPDomainPrefix, updated.TCPDomainPrefix) ||
-		!sameInt(existing.TCPHostPort, updated.TCPHostPort)
+		!sameInt(existing.TCPHostPort, updated.TCPHostPort) ||
+		existing.TCPTLSPassthrough != updated.TCPTLSPassthrough
+}
+
+// checkPassthroughHasRoute rejects turning passthrough on for a project with no
+// TCP route. It runs before validateTCPRoute, which silently resets the flag on
+// a route-less project (that is how clearing a route clears it too).
+// wasOn is the stored value: a request that only clears the route still carries
+// the old flag and must not be rejected.
+func checkPassthroughHasRoute(p *store.Project, wasOn bool) error {
+	noPrefix := p.TCPDomainPrefix == nil || strings.TrimSpace(*p.TCPDomainPrefix) == ""
+	noPort := p.TCPHostPort == nil || *p.TCPHostPort == 0
+	if p.TCPTLSPassthrough && !wasOn && noPrefix && noPort {
+		return fmt.Errorf("tcp_tls_passthrough requires a TCP route (tcp_domain_prefix and tcp_host_port)")
+	}
+	return nil
 }
 
 // validateTCPRoute enforces the both-or-neither rule between TCPDomainPrefix
@@ -2258,8 +2273,10 @@ func validateTCPRoute(p *store.Project) error {
 	}
 	if prefix == "" && port == 0 {
 		// Normalise "half-empty" into "unset" so a cleared field doesn't leave
-		// a dangling route behind.
+		// a dangling route behind. Passthrough is a property of the route and
+		// goes with it, or the next route would silently inherit it.
 		p.TCPDomainPrefix, p.TCPHostPort = nil, nil
+		p.TCPTLSPassthrough = false
 		return nil
 	}
 	if prefix == "" || port == 0 {
@@ -2724,6 +2741,10 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, 400)
 		return
 	}
+	if err := checkPassthroughHasRoute(&p, false); err != nil {
+		jsonErr(w, err, 400)
+		return
+	}
 	if err := validateProject(&p); err != nil {
 		jsonErr(w, err, 400)
 		return
@@ -2782,7 +2803,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	// so it carries the same admin gate as fixed ports.
 	if p.TCPDomainPrefix != nil {
 		if user.Role != store.UserRoleAdmin {
-			jsonErr(w, fmt.Errorf("only admins can set tcp_domain_prefix / tcp_host_port"), 403)
+			jsonErr(w, fmt.Errorf("only admins can set tcp_domain_prefix / tcp_host_port / tcp_tls_passthrough"), 403)
 			return
 		}
 		if status, err := s.checkTCPPrefixFree(r.Context(), &p, uuid.Nil); err != nil {
@@ -2948,6 +2969,10 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, fmt.Errorf("auto_deploy_enabled is not supported for domain_only projects"), 400)
 		return
 	}
+	if err := checkPassthroughHasRoute(p, existing.TCPTLSPassthrough); err != nil {
+		jsonErr(w, err, 400)
+		return
+	}
 	if err := validateProject(p); err != nil {
 		jsonErr(w, err, 400)
 		return
@@ -3007,7 +3032,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if tcpRouteChanged(existing, p) {
 		if user.Role != store.UserRoleAdmin {
-			jsonErr(w, fmt.Errorf("only admins can change tcp_domain_prefix / tcp_host_port"), 403)
+			jsonErr(w, fmt.Errorf("only admins can change tcp_domain_prefix / tcp_host_port / tcp_tls_passthrough"), 403)
 			return
 		}
 		if status, err := s.checkTCPPrefixFree(r.Context(), p, id); err != nil {
@@ -5097,10 +5122,11 @@ type traefikTCPRouter struct {
 	Rule        string   `json:"rule"`
 	EntryPoints []string `json:"entryPoints"`
 	Service     string   `json:"service"`
-	// A TCP router carrying a TLS block **terminates** TLS (rather than
-	// passing it through) and hands plaintext to the backend. That is exactly
-	// what we want: the backend speaks a TLS-wrapped non-HTTP protocol but
-	// should not have to hold the cert (LiveKit calls this external_tls).
+	// A TCP router carrying a TLS block **terminates** TLS and hands plaintext
+	// to the backend, unless the block says passthrough. Terminating is the
+	// default: the backend speaks a TLS-wrapped non-HTTP protocol but should
+	// not have to hold the cert (LiveKit calls this external_tls). Passthrough
+	// is for a backend that must see the handshake itself (mutual TLS).
 	TLS *traefikTLS `json:"tls,omitempty"`
 }
 
@@ -5135,6 +5161,9 @@ type traefikRouter struct {
 type traefikTLS struct {
 	CertResolver string             `json:"certResolver,omitempty"`
 	Domains      []traefikTLSDomain `json:"domains,omitempty"`
+	// Passthrough is valid on TCP routers only, and never together with
+	// CertResolver / Domains: Traefik would request certs nobody serves.
+	Passthrough bool `json:"passthrough,omitempty"`
 }
 
 // Declaring the host here makes Traefik pre-fetch the ACME cert when the
@@ -5553,8 +5582,9 @@ func sniMatchRule(hosts []string) string {
 	return "(" + strings.Join(parts, " || ") + ")"
 }
 
-// addTCPRoute registers the SNI-matched, TLS-terminating TCP router for one
-// deployment. Returns false when the project has no TCP route configured.
+// addTCPRoute registers the SNI-matched TCP router for one deployment: it
+// terminates TLS, or forwards the stream untouched when the project asked for
+// passthrough. Returns false when the project has no TCP route configured.
 //
 // The backend port is **not** managed by muvee: the project publishes it in
 // its own compose file. So this only fires for a deployment that is already
@@ -5572,14 +5602,18 @@ func (s *Server) addTCPRoute(cfg *traefikDynamicConfig, dep *store.RunningDeploy
 	}
 	hosts := s.hostsForPrefix(dep.TCPDomainPrefix)
 	name := dep.TCPDomainPrefix + "-tcp"
+	tls := &traefikTLS{
+		CertResolver: "letsencrypt",
+		Domains:      tlsDomainsFor(hosts),
+	}
+	if dep.TCPTLSPassthrough {
+		tls = &traefikTLS{Passthrough: true}
+	}
 	cfg.TCP.Routers[name] = traefikTCPRouter{
 		Rule:        sniMatchRule(hosts),
 		EntryPoints: []string{"websecure"},
 		Service:     name,
-		TLS: &traefikTLS{
-			CertResolver: "letsencrypt",
-			Domains:      tlsDomainsFor(hosts),
-		},
+		TLS:         tls,
 	}
 	cfg.TCP.Services[name] = traefikTCPService{
 		LoadBalancer: traefikTCPLB{

@@ -115,7 +115,7 @@ CF_TUNNEL_TOKEN=eyJhIjoi...        # 隧道的 connector token；填了就会启
 
 隧道域名的限制：
 
-- **TCP 路由不可用**：它依赖 `:443` 上的 SNI 透传，隧道不转发这类流量。ACME 域名上的 TCP 路由不受影响。
+- **TCP 路由不可用**（加不加 `--tcp-passthrough` 都一样）：它按 `:443` 原始连接里的 SNI 分流，隧道不转发这类流量。ACME 域名上的 TCP 路由不受影响。
 - **上传大小**：Cloudflare Free / Pro 套餐单个请求体上限 100 MB。大文件 `muveectl dataset push` 请走 ACME 域名。隧道域名下不提供 `registry.<base>` 和 `traefik.<base>`。
 - **二级子域名**（如 `a.b.example.net`）不在 Cloudflare 免费 Universal SSL 证书的覆盖范围内。
 - 与其他额外根域名一样，需要把隧道域名的 OAuth 回调注册到各个 provider。

@@ -131,8 +131,9 @@ func (s *Server) applyCFTunnelDomains(cfg *traefikDynamicConfig) {
 		}
 	}
 
-	// TCP routes rely on SNI passthrough on :443, which a Cloudflare Tunnel
-	// doesn't carry — tunnel hosts are simply dropped from them.
+	// TCP routes match on the SNI of the raw connection to :443, which a
+	// Cloudflare Tunnel doesn't carry — tunnel hosts are simply dropped from
+	// them, whether the route terminates TLS or passes it through.
 	if cfg.TCP != nil {
 		for name, r := range cfg.TCP.Routers {
 			hosts, rest, ok := splitRule(r.Rule, true)
@@ -149,7 +150,9 @@ func (s *Server) applyCFTunnelDomains(cfg *traefikDynamicConfig) {
 				continue
 			}
 			r.Rule = sniMatchRule(acme) + rest
-			if r.TLS != nil {
+			// A passthrough route has no cert domains to narrow; adding any
+			// would make Traefik request certs for it.
+			if r.TLS != nil && !r.TLS.Passthrough {
 				tls := *r.TLS
 				tls.Domains = tlsDomainsFor(acme)
 				r.TLS = &tls
