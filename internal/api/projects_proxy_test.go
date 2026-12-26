@@ -157,3 +157,33 @@ func TestApplyForwardedUserHeaders_StripsEdgeForgeries(t *testing.T) {
 		}
 	}
 }
+
+// Traefik never writes X-Forwarded-Prefix/-Uri/-Method for a backend, so on
+// the CLI proxy every spelling of them is a client's, the canonical one
+// included (StripsEdgeForgeries only sends the canonical Prefix/Uri and an
+// all-underscore Method, so a canonical Method slipping through went
+// unnoticed). The Traefik-written canonical names still survive.
+func TestApplyForwardedUserHeaders_StripsPrefixUriMethodAllSpellings(t *testing.T) {
+	raw := "GET / HTTP/1.1\r\nHost: x\r\n" +
+		"X-Forwarded-Method: DELETE\r\n" +
+		"X-Forwarded_Method: PUT\r\n" +
+		"X_Forwarded-Prefix: /evil-prefix\r\n" +
+		"X-Forwarded_Uri: /evil-uri\r\n" +
+		"X-Forwarded-Proto: https\r\n" +
+		"X-Forwarded-Host: site.test\r\n\r\n"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := req.Header
+	applyForwardedUserHeaders(h, &store.User{Email: "real@example.com"})
+	for k, vs := range h {
+		switch strings.ToLower(strings.ReplaceAll(k, "_", "-")) {
+		case "x-forwarded-method", "x-forwarded-prefix", "x-forwarded-uri":
+			t.Errorf("client-sent %q = %v reached the container", k, vs)
+		}
+	}
+	if h.Get("X-Forwarded-Proto") != "https" || h.Get("X-Forwarded-Host") != "site.test" {
+		t.Errorf("Traefik-written canonical headers must survive: %v", h)
+	}
+}
