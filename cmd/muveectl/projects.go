@@ -163,9 +163,11 @@ func addProjectFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("clear-fixed-port", false, "Admin only: remove the fixed-port binding (clears both fixed_host_port and fixed_node_id)")
 	// TCP route: Traefik terminates TLS on 443 and hands the plaintext stream to
 	// a port the project publishes itself. For TLS-wrapped non-HTTP protocols.
+	// With --tcp-passthrough the encrypted stream is forwarded untouched instead.
 	cmd.Flags().String("tcp-domain", "", "Admin only: hostname prefix whose TLS (SNI) traffic on 443 is routed to --tcp-port; requires --tcp-port")
-	cmd.Flags().Int("tcp-port", 0, "Admin only: host port on the deploy node to receive the TLS-terminated stream; requires --tcp-domain")
-	cmd.Flags().Bool("clear-tcp-route", false, "Admin only: remove the TCP route (clears both tcp_domain_prefix and tcp_host_port)")
+	cmd.Flags().Int("tcp-port", 0, "Admin only: host port on the deploy node to receive the stream (plaintext, or still encrypted with --tcp-passthrough); requires --tcp-domain")
+	cmd.Flags().Bool("tcp-passthrough", false, "Admin only: forward the TCP route's TLS stream untouched, so the project terminates TLS with its own certificate and can verify client certificates (--tcp-passthrough=false to let Traefik terminate again)")
+	cmd.Flags().Bool("clear-tcp-route", false, "Admin only: remove the TCP route (clears tcp_domain_prefix, tcp_host_port and tcp_tls_passthrough)")
 	// Sign-in page branding (rendered on the forward-auth login page when the project is private).
 	cmd.Flags().String("branding-site-name", "", "Branding: headline shown on the sidebar and browser tab")
 	cmd.Flags().String("branding-logo-url", "", "Branding: HTTPS logo URL (replaces site name on sidebar/header)")
@@ -335,6 +337,7 @@ func collectProjectFlags(cmd *cobra.Command) map[string]interface{} {
 	if v, _ := cmd.Flags().GetBool("clear-tcp-route"); v {
 		p["tcp_domain_prefix"] = nil
 		p["tcp_host_port"] = nil
+		p["tcp_tls_passthrough"] = false
 	} else {
 		if cmd.Flags().Changed("tcp-domain") {
 			v, _ := cmd.Flags().GetString("tcp-domain")
@@ -343,6 +346,10 @@ func collectProjectFlags(cmd *cobra.Command) map[string]interface{} {
 		if cmd.Flags().Changed("tcp-port") {
 			v, _ := cmd.Flags().GetInt("tcp-port")
 			p["tcp_host_port"] = v
+		}
+		if cmd.Flags().Changed("tcp-passthrough") {
+			v, _ := cmd.Flags().GetBool("tcp-passthrough")
+			p["tcp_tls_passthrough"] = v
 		}
 	}
 	for _, m := range []struct{ flag, field string }{
@@ -474,6 +481,20 @@ var projectsCreateCmd = &cobra.Command{
 
 // ─── Get ─────────────────────────────────────────────────────────────────────
 
+// tcpRouteSummary describes a project's TCP route for `projects get`, or ""
+// when it has none.
+func tcpRouteSummary(p map[string]interface{}) string {
+	prefix := str(p, "tcp_domain_prefix")
+	if prefix == "" {
+		return ""
+	}
+	mode := "TLS terminated by Traefik"
+	if on, _ := p["tcp_tls_passthrough"].(bool); on {
+		mode = "TLS passthrough"
+	}
+	return fmt.Sprintf("%s -> host port %v (%s)", prefix, p["tcp_host_port"], mode)
+}
+
 var projectsGetCmd = &cobra.Command{
 	Use:   "get ID-OR-NAME",
 	Short: "Get project details",
@@ -506,6 +527,9 @@ var projectsGetCmd = &cobra.Command{
 		}
 		if trig := str(result, "triggers_redeploy_of"); trig != "" && trig != "[]" {
 			fmt.Printf("Auto-chain:    %s\n", trig)
+		}
+		if route := tcpRouteSummary(result); route != "" {
+			fmt.Printf("TCP Route:     %s\n", route)
 		}
 		return nil
 	},
