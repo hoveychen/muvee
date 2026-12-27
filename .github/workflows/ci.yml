@@ -11,6 +11,23 @@ jobs:
     name: Build & Vet
     runs-on: ubuntu-latest
 
+    # Disposable Postgres for the *_pg_test.go integration tests (route
+    # attachment of the strip/auth middlewares is only guarded there).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: muvee
+          POSTGRES_PASSWORD: muvee
+          POSTGRES_DB: muvee
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muvee"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +65,13 @@ jobs:
 
       - name: go test
         run: go test ./...
+
+      # store.Migrate takes no lock, so packages sharing one database must not
+      # migrate concurrently: run the Postgres-backed packages serially.
+      - name: go test (Postgres integration)
+        env:
+          TEST_DATABASE_URL: postgres://muvee:muvee@localhost:5432/muvee?sslmode=disable
+        run: go test -p 1 -count=1 ./internal/api/ ./internal/store/ ./internal/scheduler/ ./cmd/muvee/
 
       - name: go build (linux/amd64)
         run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
