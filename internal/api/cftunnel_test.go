@@ -299,3 +299,28 @@ func TestApplyCFTunnelDomainsNoopNoCFStrip(t *testing.T) {
 		t.Errorf("%s declared without tunnel domains", cfStripName)
 	}
 }
+
+// A passthrough TCP route loses its tunnel hosts like any TCP route, but must
+// not gain cert domains; when every base is a tunnel it disappears.
+func TestApplyCFTunnelDomainsPassthroughTCP(t *testing.T) {
+	s := cfTunnelTestServer()
+	cfg := traefikDynamicConfig{}
+	s.addTCPRoute(&cfg, passthroughDep("dev", 9443))
+	s.applyCFTunnelDomains(&cfg)
+	r := cfg.TCP.Routers["dev-tcp"]
+	if r.Rule != "HostSNI(`dev.muveeai.com`)" {
+		t.Errorf("rule = %q, want only the ACME host", r.Rule)
+	}
+	if got := mustJSON(t, r.TLS); got != `{"passthrough":true}` {
+		t.Errorf("tls = %s, want passthrough only", got)
+	}
+
+	s.cfTunnelDomains = s.baseDomains
+	cfg = traefikDynamicConfig{}
+	s.addTCPRoute(&cfg, passthroughDep("dev", 9443))
+	s.applyCFTunnelDomains(&cfg)
+	cfg.pruneEmpty()
+	if cfg.TCP != nil {
+		t.Errorf("tcp section left behind with only tunnel bases: %+v", cfg.TCP)
+	}
+}
