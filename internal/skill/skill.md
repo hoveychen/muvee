@@ -298,7 +298,7 @@ Not supported for `--domain-only` (tunnel) projects.
 
 ### Project-to-Project Access (`--allow-project-access`)
 
-Projects of the same owner can call each other from inside their containers over plain HTTP, with no credentials: `curl http://<target domain>.muvee.internal/...`. The target receives `X-Muvee-Caller-Project` (caller project name) and `X-Muvee-Caller-Project-Id` (caller UUID) to tell which project is calling. Projects of other owners are refused. The platform strips client-sent copies of these headers at the mesh gateway and (since v1.43.4) at the public Traefik entrypoints; a request sent straight to a node's published host port or muvee-server's port 8080 is not filtered and can carry them, so checking `Host` ends in `.muvee.internal` is defence in depth only.
+Projects of the same owner can call each other from inside their containers over plain HTTP, with no credentials: `curl http://<target domain>.muvee.internal/...`. The target receives `X-Muvee-Caller-Project` (caller project name) and `X-Muvee-Caller-Project-Id` (caller UUID) to tell which project is calling. Projects of other owners are refused. The platform strips client-sent copies of these headers at the mesh gateway and (since v1.44.1) at the public Traefik entrypoints; a request sent straight to a node's published host port or muvee-server's port 8080 is not filtered and can carry them, so checking `Host` ends in `.muvee.internal` is defence in depth only.
 
 This is the target-side switch "may other projects of mine reach this one". It is **on by default**.
 

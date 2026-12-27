@@ -36,7 +36,7 @@ forwarding, so a caller cannot impersonate another project or a signed-in user.
 Mesh requests never carry `X-Forwarded-User` — use the caller headers to
 authorise project-to-project calls.
 
-Since v1.43.4 the platform also strips `X-Muvee-Caller-*` (in every `-`/`_`
+Since v1.44.1 the platform also strips `X-Muvee-Caller-*` (in every `-`/`_`
 spelling) from requests arriving through the public Traefik entrypoints and the
 `muveectl projects curl` proxy, so an internet client cannot inject them. That
 guarantee covers only requests that pass through Traefik or the mesh gateway:
@@ -231,7 +231,7 @@ isolation boundary.
   therefore ForwardAuth — and such a direct request can carry any
   `X-Forwarded-User` or `X-Muvee-Caller-*` header it likes. The platform
   strips client-sent copies of these headers at the mesh gateway and (since
-  v1.43.4) at the public Traefik entrypoints, but nothing filters a request
+  v1.44.1) at the public Traefik entrypoints, but nothing filters a request
   that reaches a published host port or muvee-server's port 8080 directly:
   those are outside the "only reachable through Traefik" guarantee. Checking
   that `Host` ends in `.muvee.internal` is defence in depth only, since a
